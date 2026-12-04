@@ -681,11 +681,11 @@ describe('HumidifierOnlyService', () => {
     expect(await getAsyncValue(wrap(), S)).toBe(S.HUMIDIFYING);
   });
 
-  test('humidify slider moves in 5% steps on a 0-100% scale', async () => {
+  test('humidify slider is 5-45% in 5% steps', async () => {
     const H = MockCharacteristic.RelativeHumidityHumidifierThreshold;
     const service = wrap();
     expect(service.getCharacteristic(H).setProps).toHaveBeenCalledWith(
-      expect.objectContaining({ minValue: 0, maxValue: 100, minStep: 5 }),
+      expect.objectContaining({ minValue: 5, maxValue: 45, minStep: 5 }),
     );
     system.config.getActivityHumidifierTarget.mockResolvedValue(40);
     expect(await getAsyncValue(service, H)).toBe(40);

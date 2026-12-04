@@ -223,11 +223,8 @@ class HumidifierOnlyTargetState extends ThermostatCharacteristicWrapper {
 }
 
 class HumidifierOnlyTargetPoint extends TargetHumidifyPoint {
-  // Bryant's targets are 5-45% in 5% steps, so the slider moves in 5% steps.
-  // It spans 0-100% because the Home app shows a target set inside a narrower
-  // range as a share of that range (40% of 5-45% read "Set to 88%"). Values
-  // outside 5-45% are clamped by get/set.
-  props = {minValue: 0, maxValue: 100, minStep: 5};
+  // Bryant's humidify targets: 5-45% in 5% steps, as in the Bryant app.
+  props = {minValue: 5, maxValue: 45, minStep: 5};
 }
 
 export class ThermostatRHService extends MultiWrapper {
