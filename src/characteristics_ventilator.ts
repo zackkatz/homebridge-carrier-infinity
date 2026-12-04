@@ -1,17 +1,20 @@
-import { CharacteristicValue, UnknownContext } from 'homebridge';
-import { CarrierInfinityHomebridgePlatform } from './platform';
+import { CharacteristicValue } from 'homebridge';
 import { MultiWrapper, ThermostatCharacteristicWrapper } from './characteristics_base';
 import { STATUS } from './api/constants';
 import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel, detectVentilatorSpeeds } from './helpers';
 
 /*
- * Controls for the ventilator (air exchanger): a fan for on/off, and one
- * switch per speed over the system's own MANUAL fresh-air speeds. Newer
- * systems have six (Low 25%, Low 50%, Low 75%, Low 100%, Medium, High; the
+ * Controls for the ventilator (air exchanger), shown as a fan whose speed
+ * slider snaps to the system's own MANUAL fresh-air speeds. Newer systems
+ * have six (Low 25%, Low 50%, Low 75%, Low 100%, Medium, High; the
  * percentages are minutes of each hour at low speed), older ones three (Low,
  * Medium, High). The set is detected from the saved settings, or forced with
- * the ventilatorSpeeds option. Switches, not a slider: the Home app shows a
- * fan slider as a percent, and six speeds don't fit 0-100% in round numbers.
+ * the ventilatorSpeeds option.
+ *
+ * The Home app shows a fan slider as a percent, and six speeds don't divide
+ * 0-100% into round numbers, so the slider leaves out Low 75% and moves in
+ * 20% steps: 20 Low 25%, 40 Low 50%, 60 Low 100%, 80 Medium, 100 High. Low 75%
+ * (set by Auto or the Bryant app) shows as 60%. Three speeds are 33/67/100%.
  * A profile in AUTO mode shows its maximum speed and switches to MANUAL when
  * a speed is chosen here.
  *
@@ -49,55 +52,57 @@ class VentilatorActive extends ThermostatCharacteristicWrapper {
   };
 }
 
-// Names for the Home app, which allows a name to end only in a letter or number
-const SPEED_LABELS: Record<string, string> = {
-  low25: 'Low 25', low50: 'Low 50', low75: 'Low 75', low100: 'Low 100', low: 'Low', med: 'Medium', high: 'High',
-};
-
-export function ventilatorSpeedLabel(speed: string): string {
-  return SPEED_LABELS[speed] ?? speed;
+// The speeds the slider offers, one per step
+export function sliderSpeeds(speeds: string[]): string[] {
+  return speeds.length === 6 ? speeds.filter(speed => speed !== 'low75') : speeds;
 }
 
-// On while the ventilator runs at this speed. Turning one on picks its speed
-// (the others turn off as the shared config updates); turning the current one
-// off turns the ventilator off.
-export class VentilatorSpeedSwitch extends ThermostatCharacteristicWrapper {
-  ctype = this.Characteristic.On;
+// Slider step: 20% for the five six-speed positions; three speeds snap in code
+export function sliderStep(speeds: string[]): number {
+  return sliderSpeeds(speeds).length === 5 ? 20 : 1;
+}
 
-  constructor(
-    platform: CarrierInfinityHomebridgePlatform,
-    context: UnknownContext,
-    protected readonly speed: string,
-  ) {
-    super(platform, context);
-  }
+// Where the running speed sits on the slider (0 = off)
+export function ventSpeed2Percent(speed: string, speeds: string[]): number {
+  const steps = sliderSpeeds(speeds);
+  const own = convertCharLevel2SystemVentSpeed(convertSystemVentSpeed2CharLevel(speed, speeds), speeds);
+  const shown = steps.includes(own) ? own : 'low100';
+  return Math.round((steps.indexOf(shown) + 1) * 100 / steps.length);
+}
 
-  private async currentSpeed(speeds: string[]): Promise<string | null> {
-    const [mode, speed] = await this.system.config.getActivityVentilator(await this.getActivity());
-    return mode === STATUS.OFF ? null : convertCharLevel2SystemVentSpeed(convertSystemVentSpeed2CharLevel(speed, speeds), speeds);
+// The speed for a slider position; any position above 0 is at least the lowest
+export function ventPercent2Speed(percent: number, speeds: string[]): string | null {
+  const steps = sliderSpeeds(speeds);
+  if (percent <= 0) {
+    return null;
   }
+  const i = Math.min(steps.length, Math.max(1, Math.round(percent * steps.length / 100)));
+  return steps[i - 1];
+}
+
+class VentilatorSpeed extends ThermostatCharacteristicWrapper {
+  ctype = this.Characteristic.RotationSpeed;
+  props = { minValue: 0, maxValue: 100, minStep: 20 };
 
   get = async () => {
+    const [mode, speed] = await this.system.config.getActivityVentilator(await this.getActivity());
     const speeds = await ventilatorSpeeds(this.system, this.context.ventilatorSpeeds);
-    return await this.currentSpeed(speeds) === this.speed;
+    return mode === STATUS.OFF ? 0 : ventSpeed2Percent(speed, speeds);
   };
 
   set = async (value: CharacteristicValue) => {
-    const speeds = await ventilatorSpeeds(this.system, this.context.ventilatorSpeeds);
-    const running = await this.currentSpeed(speeds) === this.speed;
-    if (!value && !running) {
-      return; // already off
-    }
     this.system.events.emit(VENTILATOR_MANUAL_EVENT);
+    const speeds = await ventilatorSpeeds(this.system, this.context.ventilatorSpeeds);
+    const speed = ventPercent2Speed(Number(value), speeds);
     await this.system.config.setActivityVentilator(
       await this.getActivity(),
-      Boolean(value),
-      value ? this.speed : null,
+      speed !== null,
+      speed,
       speeds,
     );
   };
 }
 
 export class VentilatorService extends MultiWrapper {
-  WRAPPERS = [VentilatorActive];
+  WRAPPERS = [VentilatorActive, VentilatorSpeed];
 }

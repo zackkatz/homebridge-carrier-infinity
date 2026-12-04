@@ -17,7 +17,7 @@
 > - Temperature limits converted from °F for Celsius systems (upstream PR #640, fixes #639 and #633).
 > - Humidity fixed to the owner's manual: Away/Vacation cooling humidity codes (55/60/65%/None), Home always dehumidifies, and HomeKit no longer writes `humid` or over-cool.
 > - **Ventilator (air exchanger) control** (`showVentilatorControl`): a fan with off and the six manual fresh-air speeds, shown only when the system has a ventilator.
-> - **Automatic ventilation from Airthings CO2** (`ventilatorAuto`): an Auto switch that sets the ventilator speed from the highest Airthings CO2 reading.
+> - **Automatic ventilation from Airthings CO2** (`ventilatorAuto`): the fan's Auto mode sets the ventilator speed from the highest Airthings CO2 reading.
 > - axios 1.22.
 >
 > Install from a release tarball: `npm install <path>/homebridge-carrier-infinity-1.12.0-zackkatz.12.tgz`.
@@ -49,24 +49,24 @@ This is a standalone plugin for Homebridge that talks directly to the Infinity/E
 
 ## Ventilator (air exchanger)
 
-Set `showVentilatorControl` to `true` to add a fan for the ventilator (ERV/HRV). It appears only if the system reports one (`cfgvent` on). The fan turns it on and off, and a switch for each speed picks one of the six MANUAL fresh-air settings from the Evolution Connex / Infinity owner's manual. Turning a speed on turns the others off; turning the running speed off turns the ventilator off. (Switches, not a slider: the Home app shows a fan slider as a percent, and six speeds don't divide 0–100% into round numbers.)
+Set `showVentilatorControl` to `true` to add a fan for the ventilator (ERV/HRV). It appears only if the system reports one (`cfgvent` on). The fan's speed slider snaps to the MANUAL fresh-air settings from the Evolution Connex / Infinity owner's manual. The Home app shows a fan slider as a percent, and six speeds don't divide 0–100% into round numbers, so the slider leaves out Low 75% and moves in 20% steps. Low 75% set elsewhere (by Auto or the Bryant app) shows as 60%.
 
-| Switch | Setting | Meaning |
+| Slider | Setting | Meaning |
 |---|---|---|
-| Low 25 | Low 25%, `low25` | low speed 15 minutes of each hour |
-| Low 50 | Low 50%, `low50` | low speed 30 minutes of each hour |
-| Low 75 | Low 75%, `low75` | low speed 45 minutes of each hour |
-| Low 100 | Low 100%, `low100` | low speed all the time |
-| Medium | Medium, `med` | |
-| High | High, `high` | |
+| 20% | Low 25%, `low25` | low speed 15 minutes of each hour |
+| 40% | Low 50%, `low50` | low speed 30 minutes of each hour |
+| (60%) | Low 75%, `low75` | low speed 45 minutes of each hour; not on the slider |
+| 60% | Low 100%, `low100` | low speed all the time |
+| 80% | Medium, `med` | |
+| 100% | High, `high` | |
 
-Older systems have only three speeds (Low, Medium, High). The plugin detects which set a system uses from its saved settings (`low25`…`low100` mean six; plain `low` means three; anything else is treated as three, which every system accepts) and adds a switch for each (six, or Low, Medium and High). Force it with `ventilatorSpeeds`: `"six"` or `"three"` (default `"auto"`). On a three-speed system, Auto `steps` use `low`, `med`, `high` (defaults: 400 low, 600 med, 800 high).
+Older systems have only three speeds (Low, Medium, High). The plugin detects which set a system uses from its saved settings (`low25`…`low100` mean six; plain `low` means three; anything else is treated as three, which every system accepts) (three speeds are 33, 67 and 100%). Force it with `ventilatorSpeeds`: `"six"` or `"three"` (default `"auto"`). On a three-speed system, Auto `steps` use `low`, `med`, `high` (defaults: 400 low, 600 med, 800 high).
 
-Changes apply to the comfort profile of the current activity (Home for home/wake/sleep/manual, Away, or Vacation), for both heating and cooling, and take 1–2 minutes to reach the system. A profile in AUTO fresh-air mode shows its maximum speed (Low = 4, Medium = 5, High = 6); choosing a speed switches it to MANUAL. `ventilatorName` renames the fan (default "Ventilator").
+Changes apply to the comfort profile of the current activity (Home for home/wake/sleep/manual, Away, or Vacation), for both heating and cooling, and take 1–2 minutes to reach the system. A profile in AUTO fresh-air mode shows its maximum speed (Low = 60%, Medium = 80%, High = 100%); choosing a speed switches it to MANUAL. `ventilatorName` renames the fan (default "Ventilator").
 
 ### Automatic ventilation from Airthings CO2
 
-Add `ventilatorAuto` with an Airthings API client (client credentials, scope `read:device:current_values`, created at [dashboard.airthings.com](https://dashboard.airthings.com/integrations/api-integration)) to get a "Ventilator Auto" switch:
+Add `ventilatorAuto` with an Airthings API client (client credentials, scope `read:device:current_values`, created at [dashboard.airthings.com](https://dashboard.airthings.com/integrations/api-integration)) to turn on the fan's Auto mode (the Auto toggle on the fan in the Home app):
 
 ```json
 "ventilatorAuto": {
@@ -84,7 +84,7 @@ Add `ventilatorAuto` with an Airthings API client (client credentials, scope `re
 }
 ```
 
-These are also the defaults when `steps` is left out. Every 5 minutes (`intervalMinutes`) it reads CO2 from every Airthings sensor and sets the speed from the highest reading. It speeds up at once and slows down only after `confirmations` (2) readings in a row at least `deadband` (50) ppm below the current step. Readings older than `maxAgeMinutes` (30) are ignored. Any manual ventilator change, in HomeKit or the Carrier/Bryant app, turns Auto off. High fresh-air rates dry the house in cold weather; pair Auto with a humidifier or keep the winter steps lower.
+These are also the defaults when `steps` is left out. Every 5 minutes (`intervalMinutes`) it reads CO2 from every Airthings sensor and sets the speed from the highest reading. It speeds up at once and slows down only after `confirmations` (2) readings in a row at least `deadband` (50) ppm below the current step. Readings older than `maxAgeMinutes` (30) are ignored. Any manual ventilator change, in HomeKit or the Carrier/Bryant app, turns Auto off; choosing Auto on the fan turns it back on. High fresh-air rates dry the house in cold weather; pair Auto with a humidifier or keep the winter steps lower.
 
 ## Comfort activity switches (Touch-n-Go)
 

@@ -1,9 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import { CharacteristicValue, Service } from 'homebridge';
+import { Logger } from 'homebridge';
 import { CarrierInfinityHomebridgePlatform } from './platform';
-import { AccessoryInformation } from './characteristics_base';
-import { BaseAccessory } from './accessory_base';
+import { SystemModelGraphQL } from './api/models_graphql';
+import { PrefixLogger } from './helper_logging';
 import { ACTIVITY, STATUS } from './api/constants';
 import { AirthingsClient } from './api/airthings';
 import {
@@ -32,49 +32,37 @@ export interface VentilatorAutoConfig {
 const OUTSIDE_CHANGE_GRACE_MS = 4 * 60 * 1000;
 
 /**
- * "Ventilator Auto" switch: while on, sets the ventilator speed from the
- * highest Airthings CO2 reading every few minutes. Any manual ventilator
- * change (HomeKit, or the Carrier/Bryant app) turns it off. The on/off state
- * is kept in a small file in the Homebridge storage folder.
+ * Ventilator Auto, shown as the ventilator fan's Auto mode: while on, sets
+ * the ventilator speed from the highest Airthings CO2 reading every few
+ * minutes. Any manual ventilator change (HomeKit, or the Carrier/Bryant app)
+ * turns it off. The on/off state is kept in a small file in the Homebridge
+ * storage folder.
  */
-export class VentilatorAutoAccessory extends BaseAccessory {
+export class VentilatorAuto {
   private controller: VentilatorAutoController | null = null;
   private speeds: string[] = [];
+  private readonly system: SystemModelGraphQL;
+  private readonly log: Logger;
   private readonly airthings: AirthingsClient;
   private readonly stateFile: string;
-  private readonly switchService: Service;
+  private readonly listeners: ((on: boolean) => void)[] = [];
   private on: boolean;
   private lastAutoLevel: number | null = null;
   private lastAutoAt = 0;
   private running = false;
 
-  protected ID(context: Record<string, string>): string {
-    return `VENTILATORAUTO:${context.serialNumber}`;
-  }
-
   constructor(
     platform: CarrierInfinityHomebridgePlatform,
-    context: Record<string, string>,
+    private readonly context: Record<string, string>,
     private readonly options: VentilatorAutoConfig,
     airthings?: AirthingsClient,
   ) {
-    super(platform, context);
+    this.system = platform.systems[context.serialNumber];
+    this.log = new PrefixLogger(this.system.log, context.name);
     this.airthings = airthings ||
       new AirthingsClient(options.airthingsClientId, options.airthingsClientSecret, options.maxAgeMinutes ?? 30);
-    this.stateFile = path.join(this.platform.api.user.storagePath(), `carrier-infinity-ventilator-auto-${context.serialNumber}.json`);
+    this.stateFile = path.join(platform.api.user.storagePath(), `carrier-infinity-ventilator-auto-${context.serialNumber}.json`);
     this.on = this.loadState();
-
-    this.switchService = this.accessory.getService(this.platform.Service.Switch) ||
-      this.accessory.addService(this.platform.Service.Switch, context.name);
-    this.switchService.setCharacteristic(this.platform.Characteristic.Name, context.name);
-    this.switchService.getCharacteristic(this.platform.Characteristic.On)
-      .onGet(() => this.on)
-      .onSet((value: CharacteristicValue) => this.setOn(Boolean(value), 'turned on in HomeKit'));
-
-    new AccessoryInformation(this.platform, this.accessory.context).wrap(
-      this.accessory.getService(this.platform.Service.AccessoryInformation) ||
-      this.accessory.addService(this.platform.Service.AccessoryInformation),
-    );
 
     this.system.events.on(VENTILATOR_MANUAL_EVENT, () => this.setOn(false, 'ventilator changed by hand'));
     const intervalMs = Math.max(1, options.intervalMinutes ?? 5) * 60 * 1000;
@@ -98,6 +86,15 @@ export class VentilatorAutoAccessory extends BaseAccessory {
     }
   }
 
+  isOn(): boolean {
+    return this.on;
+  }
+
+  /** Called with the new state whenever Auto turns on or off. */
+  onChange(listener: (on: boolean) => void): void {
+    this.listeners.push(listener);
+  }
+
   setOn(on: boolean, why: string): void {
     if (this.on === on) {
       return;
@@ -106,7 +103,7 @@ export class VentilatorAutoAccessory extends BaseAccessory {
     this.saveState();
     this.controller?.reset();
     this.lastAutoLevel = null;
-    this.switchService.getCharacteristic(this.platform.Characteristic.On).updateValue(on);
+    this.listeners.forEach(listener => listener(on));
     this.log.info(`Ventilator Auto ${on ? 'on' : 'off'} (${why}).`);
     if (on) {
       this.tick();

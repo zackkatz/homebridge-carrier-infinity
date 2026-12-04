@@ -13,7 +13,7 @@ import { ComfortActivityAccessory } from './accessory_comfort_activity';
 import { InfinityGraphQLClient } from './api/graphql_client';
 import { getZoneDisplayName } from './helpers';
 import { VentilatorAccessory } from './accessory_ventilator';
-import { VentilatorAutoAccessory } from './accessory_ventilator_auto';
+import { VentilatorAuto } from './accessory_ventilator_auto';
 
 export class CarrierInfinityHomebridgePlatform implements DynamicPlatformPlugin {
   public readonly Service: typeof Service = this.api.hap.Service;
@@ -101,11 +101,12 @@ export class CarrierInfinityHomebridgePlatform implements DynamicPlatformPlugin 
         const ventName = systemCount > 1 ? `${systemName} ${baseName}` : baseName;
         // The ventilator follows the comfort profile of the first zone's activity
         const context_vent = {...context_system, zone: zones[0], ventilatorSpeeds: this.config['ventilatorSpeeds'] || 'auto'};
-        new VentilatorAccessory(this, {...context_vent, name: ventName});
-        const auto = this.config['ventilatorAuto'];
-        if (auto && auto.airthingsClientId && auto.airthingsClientSecret) {
-          new VentilatorAutoAccessory(this, {...context_vent, name: `${ventName} Auto`}, auto);
-        }
+        // Airthings CO2 automation, shown as the fan's Auto mode
+        const autoConfig = this.config['ventilatorAuto'];
+        const auto = autoConfig && autoConfig.airthingsClientId && autoConfig.airthingsClientSecret
+          ? new VentilatorAuto(this, {...context_vent, name: `${ventName} Auto`}, autoConfig)
+          : undefined;
+        new VentilatorAccessory(this, {...context_vent, name: ventName}, auto);
       }
       for (const zone of zones) {  // 'of' makes sure we go through zone ids, not index
         const context_zone = {...context_system, zone: zone};

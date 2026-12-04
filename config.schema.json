@@ -80,7 +80,7 @@
         "title": "Show Ventilator (Air Exchanger) Control",
         "type": "boolean",
         "default": false,
-        "description": "Adds a fan for the ventilator (ERV/HRV) with on/off, plus a switch for each manual fresh-air speed: Low 25, Low 50, Low 75, Low 100, Medium and High. Only appears if the system reports a ventilator."
+        "description": "Adds a fan for the ventilator (ERV/HRV) with a speed slider in 20% steps: Low 25%, Low 50%, Low 100%, Medium, High (Low 75% shows as 60%). Only appears if the system reports a ventilator."
       },
       "outdoorTemperatureName": {
         "title": "Outdoor Sensor Name",
@@ -278,7 +278,7 @@
         "humidifierOnly",
         {
           "type": "help",
-          "helpvalue": "<h5>Ventilator Control</h5><em class='primary-text'>Show the ventilator (air exchanger, ERV/HRV) as a fan. It changes the comfort profile of the current activity, for heating and cooling. Optional: let Airthings CO2 sensors set the speed (adds an Auto switch; any manual change turns it off). Create an Airthings API client at <a href='https://dashboard.airthings.com/integrations/api-integration'>dashboard.airthings.com</a>.</em>"
+          "helpvalue": "<h5>Ventilator Control</h5><em class='primary-text'>Show the ventilator (air exchanger, ERV/HRV) as a fan. It changes the comfort profile of the current activity, for heating and cooling. Optional: let Airthings CO2 sensors set the speed (the fan's Auto mode; any manual change turns it off). Create an Airthings API client at <a href='https://dashboard.airthings.com/integrations/api-integration'>dashboard.airthings.com</a>.</em>"
         },
         "showVentilatorControl",
         "ventilatorName",

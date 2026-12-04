@@ -4,11 +4,11 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { mockService, MockCharacteristic, MockService, MockHapStatusError, mockAPI } from './__mocks__/homebridge';
 import { mockSystemModel } from './__mocks__/system_model';
-import { VentilatorService, VentilatorSpeedSwitch, VENTILATOR_MANUAL_EVENT } from './characteristics_ventilator';
+import { VentilatorService, VENTILATOR_MANUAL_EVENT, sliderStep, ventPercent2Speed, ventSpeed2Percent } from './characteristics_ventilator';
 import { VentilatorAccessory } from './accessory_ventilator';
 import { VentilatorAutoController, autoLevelFor, autoStepsFromConfig, DEFAULT_AUTO_STEPS } from './ventilator_auto';
 import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel, detectVentilatorSpeeds } from './helpers';
-import { VentilatorAutoAccessory } from './accessory_ventilator_auto';
+import { VentilatorAuto } from './accessory_ventilator_auto';
 import { AirthingsClient } from './api/airthings';
 
 jest.mock('./helper_logging', () => ({
@@ -81,21 +81,72 @@ describe('ventilator speed set detection', () => {
   });
 });
 
+describe('ventilator slider positions', () => {
+  test('six speeds: 20% steps without Low 75%, which shows as 60%', () => {
+    expect(SIX.map(speed => ventSpeed2Percent(speed, SIX))).toEqual([20, 40, 60, 60, 80, 100]);
+    expect([0, 20, 40, 60, 80, 100].map(p => ventPercent2Speed(p, SIX))).toEqual([null, 'low25', 'low50', 'low100', 'med', 'high']);
+    expect(sliderStep(SIX)).toBe(20);
+  });
+
+  test('three speeds: 33/67/100%', () => {
+    const three = ['low', 'med', 'high'];
+    expect(three.map(speed => ventSpeed2Percent(speed, three))).toEqual([33, 67, 100]);
+    expect(ventPercent2Speed(50, three)).toBe('med');
+  });
+
+  test('any position above 0 is at least the lowest speed', () => {
+    expect(ventPercent2Speed(1, SIX)).toBe('low25');
+  });
+});
+
 describe('VentilatorService', () => {
-  test('the fan has on/off only', async () => {
-    const system = mockSystemModel();
-    system.config.getActivityVentilator.mockResolvedValue(['manual', 'med']);
-    const service = mockService();
+  let system: ReturnType<typeof mockSystemModel>;
+  let service: any;
+
+  beforeEach(() => {
+    system = mockSystemModel();
+    system.config.getVentilatorSpeedValues.mockResolvedValue(SIX);
+    service = mockService();
     new VentilatorService(wrapPlatform(system) as any, context).wrap(service);
+  });
+
+  test('the slider moves in 20% steps', () => {
+    const props = service.getCharacteristic(MockCharacteristic.RotationSpeed).setProps.mock.calls[0][0];
+    expect(props).toEqual({ minValue: 0, maxValue: 100, minStep: 20 });
+  });
+
+  test('shows the profile speed when on', async () => {
+    system.config.getActivityVentilator.mockResolvedValue(['manual', 'med']);
     expect(await readValue(service, MockCharacteristic.Active)).toBe(1);
-    expect(service.getCharacteristic).not.toHaveBeenCalledWith(MockCharacteristic.RotationSpeed);
+    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(80);
+  });
+
+  test('shows off and 0% when the profile is off', async () => {
+    system.config.getActivityVentilator.mockResolvedValue(['off', 'high']);
+    expect(await readValue(service, MockCharacteristic.Active)).toBe(0);
+    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(0);
+  });
+
+  test('uses the current activity profile', async () => {
+    system.config.getZoneActivity.mockResolvedValue('away');
+    await readValue(service, MockCharacteristic.Active);
+    expect(system.config.getActivityVentilator).toHaveBeenCalledWith('away');
+  });
+
+  test('setting a speed turns it on at that speed and announces a manual change', async () => {
+    const manual = jest.fn();
+    system.events.on(VENTILATOR_MANUAL_EVENT, manual);
+    await setter(service, MockCharacteristic.RotationSpeed)(60);
+    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'low100', SIX);
+    expect(manual).toHaveBeenCalled();
+  });
+
+  test('0% turns it off', async () => {
+    await setter(service, MockCharacteristic.RotationSpeed)(0);
+    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', false, null, SIX);
   });
 
   test('Active off/on keeps the speed', async () => {
-    const system = mockSystemModel();
-    system.config.getVentilatorSpeedValues.mockResolvedValue(SIX);
-    const service = mockService();
-    new VentilatorService(wrapPlatform(system) as any, context).wrap(service);
     await setter(service, MockCharacteristic.Active)(0);
     expect(system.config.setActivityVentilator).toHaveBeenLastCalledWith('home', false, null, SIX);
     await setter(service, MockCharacteristic.Active)(1);
@@ -103,106 +154,66 @@ describe('VentilatorService', () => {
   });
 });
 
-describe('VentilatorSpeedSwitch', () => {
-  let system: ReturnType<typeof mockSystemModel>;
-
-  const speedSwitch = (speed: string) => {
-    const service = mockService();
-    new VentilatorSpeedSwitch(wrapPlatform(system) as any, context, speed).wrap(service);
-    return service;
-  };
-
-  beforeEach(() => {
-    system = mockSystemModel();
-    system.config.getVentilatorSpeedValues.mockResolvedValue(SIX);
-  });
-
-  test('only the current speed is on', async () => {
-    system.config.getActivityVentilator.mockResolvedValue(['manual', 'med']);
-    expect(await readValue(speedSwitch('med'), MockCharacteristic.On)).toBe(true);
-    expect(await readValue(speedSwitch('high'), MockCharacteristic.On)).toBe(false);
-  });
-
-  test('all are off when the ventilator is off', async () => {
-    system.config.getActivityVentilator.mockResolvedValue(['off', 'med']);
-    expect(await readValue(speedSwitch('med'), MockCharacteristic.On)).toBe(false);
-  });
-
-  test('uses the current activity profile', async () => {
-    system.config.getZoneActivity.mockResolvedValue('away');
-    await readValue(speedSwitch('med'), MockCharacteristic.On);
-    expect(system.config.getActivityVentilator).toHaveBeenCalledWith('away');
-  });
-
-  test('turning one on runs at that speed and announces a manual change', async () => {
-    const manual = jest.fn();
-    system.events.on(VENTILATOR_MANUAL_EVENT, manual);
-    await setter(speedSwitch('high'), MockCharacteristic.On)(true);
-    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'high', SIX);
-    expect(manual).toHaveBeenCalled();
-  });
-
-  test('turning off the current speed turns the ventilator off', async () => {
-    system.config.getActivityVentilator.mockResolvedValue(['manual', 'med']);
-    await setter(speedSwitch('med'), MockCharacteristic.On)(false);
-    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', false, null, SIX);
-  });
-
-  test('turning off a speed that is not running changes nothing', async () => {
-    const manual = jest.fn();
-    system.events.on(VENTILATOR_MANUAL_EVENT, manual);
-    system.config.getActivityVentilator.mockResolvedValue(['manual', 'med']);
-    await setter(speedSwitch('high'), MockCharacteristic.On)(false);
-    expect(system.config.setActivityVentilator).not.toHaveBeenCalled();
-    expect(manual).not.toHaveBeenCalled();
-  });
-
-  test('on a three-speed system, a six-speed value shows as the matching speed', async () => {
-    system.config.getVentilatorSpeedValues.mockResolvedValue(['low', 'med']);
-    system.config.getActivityVentilator.mockResolvedValue(['manual', 'low50']);
-    expect(await readValue(speedSwitch('low'), MockCharacteristic.On)).toBe(true);
-  });
-});
-
 describe('VentilatorAccessory', () => {
+  let dir: string;
   let system: ReturnType<typeof mockSystemModel>;
   let platform: any;
 
   beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(tmpdir(), 'vent-'));
     system = mockSystemModel();
     system.config.getVentilatorSpeedValues.mockResolvedValue(SIX);
+    const api = mockAPI();
+    api.user = { storagePath: () => dir };
     platform = {
-      api: mockAPI(), Service: MockService, Characteristic: MockCharacteristic,
+      api, Service: MockService, Characteristic: MockCharacteristic,
       systems: { ABC123DEF456: system }, restored_accessories: {}, accessories: {},
     };
   });
 
-  test('adds a named switch for each speed', async () => {
-    const vent = new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' });
-    await flushAsync();
-    const names = (vent.accessory as any).services
-      .filter((s: any) => s.subtype?.startsWith('speed-'))
-      .map((s: any) => s.displayName);
-    expect(names).toEqual([
-      'Air Exchanger Low 25', 'Air Exchanger Low 50', 'Air Exchanger Low 75',
-      'Air Exchanger Low 100', 'Air Exchanger Medium', 'Air Exchanger High',
-    ]);
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const fanOf = (vent: VentilatorAccessory) => (vent.accessory as any).getService(MockService.Fanv2);
+
+  test('Auto mode shows and sets the Airthings automation', async () => {
+    const auto = new VentilatorAuto(platform, { ...context, name: 'Air Exchanger Auto' },
+      { airthingsClientId: 'x', airthingsClientSecret: 'y' }, { readings: jest.fn().mockResolvedValue([]) } as any);
+    const vent = new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' }, auto);
+    const target = fanOf(vent).getCharacteristic(MockCharacteristic.TargetFanState);
+    expect(target.onGet.mock.calls[0][0]()).toBe(MockCharacteristic.TargetFanState.AUTO);
+
+    target.onSet.mock.calls[0][0](MockCharacteristic.TargetFanState.MANUAL);
+    expect(auto.isOn()).toBe(false);
+
+    auto.setOn(true, 'test');
+    expect(target.updateValue).toHaveBeenLastCalledWith(MockCharacteristic.TargetFanState.AUTO);
+
+    system.events.emit(VENTILATOR_MANUAL_EVENT); // a speed chosen by hand
+    expect(target.updateValue).toHaveBeenLastCalledWith(MockCharacteristic.TargetFanState.MANUAL);
   });
 
-  test('removes the old speed slider and switches for speeds the system lacks', async () => {
+  test('without Auto configured, a cached Auto mode is removed', () => {
     const uuid = platform.api.hap.uuid.generate('VENTILATOR:ABC123DEF456');
     const cached = platform.api.platformAccessory('Air Exchanger', uuid);
     const fan = cached.addService(MockService.Fanv2);
-    fan.getCharacteristic(MockCharacteristic.RotationSpeed);
-    cached.addService(MockService.Switch, 'Air Exchanger Low', 'speed-low');
+    fan.getCharacteristic(MockCharacteristic.TargetFanState);
     platform.restored_accessories[uuid] = cached;
 
     new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' });
-    await flushAsync();
 
-    expect(fan.testCharacteristic(MockCharacteristic.RotationSpeed)).toBe(false);
-    expect(cached.services.some((s: any) => s.subtype === 'speed-low')).toBe(false);
-    expect(cached.services.some((s: any) => s.subtype === 'speed-high')).toBe(true);
+    expect(fan.testCharacteristic(MockCharacteristic.TargetFanState)).toBe(false);
+  });
+
+  test('removes the speed switches from the previous version', () => {
+    const uuid = platform.api.hap.uuid.generate('VENTILATOR:ABC123DEF456');
+    const cached = platform.api.platformAccessory('Air Exchanger', uuid);
+    cached.addService(MockService.Fanv2);
+    cached.addService(MockService.Switch, 'Air Exchanger High', 'speed-high');
+    platform.restored_accessories[uuid] = cached;
+
+    new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' });
+
+    expect(cached.services.some((s: any) => s.subtype === 'speed-high')).toBe(false);
   });
 });
 
@@ -276,7 +287,7 @@ describe('AirthingsClient', () => {
   });
 });
 
-describe('VentilatorAutoAccessory', () => {
+describe('VentilatorAuto', () => {
   let dir: string;
   let system: ReturnType<typeof mockSystemModel>;
   let platform: any;
@@ -300,7 +311,7 @@ describe('VentilatorAutoAccessory', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  const make = () => new VentilatorAutoAccessory(
+  const make = () => new VentilatorAuto(
     platform, { ...context, name: 'Ventilator Auto' },
     { airthingsClientId: 'x', airthingsClientSecret: 'y' },
     { readings } as any,
