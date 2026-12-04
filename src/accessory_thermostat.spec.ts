@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { mockSystemModel } from './__mocks__/system_model';
 import { MockCharacteristic, MockService, mockAPI, mockPlatformAccessory, mockService } from './__mocks__/homebridge';
-import { ThermostatAccessory } from './accessory_thermostat';
+import { HUMIDIFIER_ONLY_SUBTYPE, ThermostatAccessory } from './accessory_thermostat';
 
 jest.mock('./helper_logging', () => ({
   PrefixLogger: jest.fn().mockImplementation((_log, _prefix) => ({
@@ -179,7 +179,7 @@ describe('ThermostatAccessory', () => {
       platform = createMockPlatform({ showHumidifierDehumidifier: true });
       const accessory = new ThermostatAccessory(platform as any, context);
       const hap: any = accessory.accessory;
-      expect(hap.addService).toHaveBeenCalledWith(MockService.HumidifierDehumidifier);
+      expect(hap.addService).toHaveBeenCalledWith(MockService.HumidifierDehumidifier, 'Humidity', undefined);
     });
 
     test('does NOT create HumidifierDehumidifier when showHumidifierDehumidifier is false', () => {
@@ -205,18 +205,100 @@ describe('ThermostatAccessory', () => {
       expect(restored.removeService).toHaveBeenCalledWith(existingHumidifierService);
     });
 
-    test('humidifierOnly removes a cached dehumidify slider', () => {
+    // The Home app keeps the slider range it first saw for a control, so the
+    // humidifier-only service has its own identity (subtype).
+    describe('humidifier-only identity', () => {
       const uuid = 'uuid-ABC123DEF456:0';
-      const restored = mockPlatformAccessoryWithInfo('Restored', uuid);
-      const existing = mockService('HumidifierDehumidifier');
-      const dehumidify = existing.getCharacteristic(MockCharacteristic.RelativeHumidityDehumidifierThreshold);
-      restored._services['HumidifierDehumidifier'] = existing;
-      platform = createMockPlatform({ showHumidifierDehumidifier: true, humidifierOnly: true });
-      platform.restored_accessories[uuid] = restored;
+      const humidifiers = (hap: any) => hap.services.filter((s: any) => s.UUID === 'HumidifierDehumidifier');
 
-      new ThermostatAccessory(platform as any, context);
-      expect(existing.removeCharacteristic).toHaveBeenCalledWith(dehumidify);
-      expect(existing.testCharacteristic(MockCharacteristic.RelativeHumidityDehumidifierThreshold)).toBe(false);
+      function restoredWith(subtype?: string) {
+        const restored = mockPlatformAccessoryWithInfo('Restored', uuid);
+        restored.addService(MockService.Thermostat);
+        const cached = subtype
+          ? restored.addService(MockService.HumidifierDehumidifier, 'Humidifier', subtype)
+          : restored.addService(MockService.HumidifierDehumidifier);
+        restored.addService.mockClear();
+        return { restored, cached };
+      }
+
+      function build(restored: any, config: any) {
+        platform = createMockPlatform(config);
+        platform.restored_accessories[uuid] = restored;
+        return new ThermostatAccessory(platform as any, context);
+      }
+
+      test('replaces the service cached without a subtype, and nothing else', () => {
+        const { restored, cached } = restoredWith();
+        const thermostat = restored.getService(MockService.Thermostat);
+        build(restored, { showHumidifierDehumidifier: true, humidifierOnly: true });
+
+        expect(restored.removeService).toHaveBeenCalledTimes(1);
+        expect(restored.removeService).toHaveBeenCalledWith(cached);
+        const now = humidifiers(restored);
+        expect(now).toHaveLength(1);
+        expect(now[0]).not.toBe(cached);
+        expect(now[0].subtype).toBe(HUMIDIFIER_ONLY_SUBTYPE);
+        expect(restored.getService(MockService.Thermostat)).toBe(thermostat);
+        expect(platform.api.updatePlatformAccessories).toHaveBeenLastCalledWith([restored]);
+      });
+
+      test('the new service has the humidifier-only controls', () => {
+        const { restored } = restoredWith();
+        build(restored, { showHumidifierDehumidifier: true, humidifierOnly: true });
+        const service = humidifiers(restored)[0];
+        const props = service.getCharacteristic(MockCharacteristic.RelativeHumidityHumidifierThreshold)
+          .setProps.mock.calls[0][0];
+        expect(props).toEqual({ minValue: 0, maxValue: 100, minStep: 5 });
+        expect(service.testCharacteristic(MockCharacteristic.RelativeHumidityDehumidifierThreshold)).toBe(false);
+      });
+
+      test('keeps a service already cached under the subtype', () => {
+        const { restored, cached } = restoredWith(HUMIDIFIER_ONLY_SUBTYPE);
+        build(restored, { showHumidifierDehumidifier: true, humidifierOnly: true });
+
+        expect(restored.removeService).not.toHaveBeenCalled();
+        expect(restored.addService).not.toHaveBeenCalled();
+        expect(humidifiers(restored)).toEqual([cached]);
+      });
+
+      test('names the new service, with the name the Home app shows', async () => {
+        const { restored } = restoredWith();
+        build(restored, { showHumidifierDehumidifier: true, humidifierOnly: true });
+        await flushPromises();
+        const service = humidifiers(restored)[0];
+
+        expect(service.addOptionalCharacteristic).toHaveBeenCalledWith(MockCharacteristic.ConfiguredName);
+        expect(service.setCharacteristic).toHaveBeenCalledWith(MockCharacteristic.Name, 'Zone 1 Humidifier');
+        expect(service.setCharacteristic).toHaveBeenCalledWith(MockCharacteristic.ConfiguredName, 'Zone 1 Humidifier');
+      });
+
+      test('does not undo a rename made in the Home app', async () => {
+        const { restored, cached } = restoredWith(HUMIDIFIER_ONLY_SUBTYPE);
+        cached.getCharacteristic(MockCharacteristic.ConfiguredName).value = 'Bryant Humidifier';
+        build(restored, { showHumidifierDehumidifier: true, humidifierOnly: true });
+        await flushPromises();
+
+        expect(cached.setCharacteristic).toHaveBeenCalledWith(MockCharacteristic.Name, 'Zone 1 Humidifier');
+        expect(cached.setCharacteristic).not.toHaveBeenCalledWith(MockCharacteristic.ConfiguredName, expect.anything());
+      });
+
+      test('turning humidifierOnly off goes back to the plain service', () => {
+        const { restored, cached } = restoredWith(HUMIDIFIER_ONLY_SUBTYPE);
+        build(restored, { showHumidifierDehumidifier: true });
+
+        expect(restored.removeService).toHaveBeenCalledWith(cached);
+        const now = humidifiers(restored);
+        expect(now).toHaveLength(1);
+        expect(now[0].subtype).toBeUndefined();
+      });
+
+      test('turning the humidifier tile off removes the service under the subtype', () => {
+        const { restored, cached } = restoredWith(HUMIDIFIER_ONLY_SUBTYPE);
+        build(restored, { showHumidifierDehumidifier: false });
+
+        expect(restored.removeService).toHaveBeenCalledWith(cached);
+        expect(humidifiers(restored)).toHaveLength(0);
+      });
     });
 
     test('without humidifierOnly the dehumidify slider stays', () => {

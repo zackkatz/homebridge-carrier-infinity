@@ -5,7 +5,7 @@ import path from 'path';
 import { mockService, MockCharacteristic, MockService, MockHapStatusError, mockAPI } from './__mocks__/homebridge';
 import { mockSystemModel } from './__mocks__/system_model';
 import { VentilatorService, VENTILATOR_MANUAL_EVENT, ventPercent2Speed, ventSpeed2Percent } from './characteristics_ventilator';
-import { VentilatorAccessory } from './accessory_ventilator';
+import { VentilatorAccessory, VENTILATOR_SUBTYPE } from './accessory_ventilator';
 import { VentilatorAutoController, autoLevelFor, autoStepsFromConfig, DEFAULT_AUTO_STEPS } from './ventilator_auto';
 import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel, detectVentilatorSpeeds } from './helpers';
 import { VentilatorAuto } from './accessory_ventilator_auto';
@@ -201,7 +201,7 @@ describe('VentilatorAccessory', () => {
   test('without Auto configured, a cached Auto mode is removed', () => {
     const uuid = platform.api.hap.uuid.generate('VENTILATOR:ABC123DEF456');
     const cached = platform.api.platformAccessory('Air Exchanger', uuid);
-    const fan = cached.addService(MockService.Fanv2);
+    const fan = cached.addService(MockService.Fanv2, 'Air Exchanger', VENTILATOR_SUBTYPE);
     fan.getCharacteristic(MockCharacteristic.TargetFanState);
     platform.restored_accessories[uuid] = cached;
 
@@ -220,6 +220,64 @@ describe('VentilatorAccessory', () => {
     new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' });
 
     expect(cached.services.some((s: any) => s.subtype === 'speed-high')).toBe(false);
+  });
+
+  // The Home app keeps the slider range it first saw for a control, so the
+  // fan has its own identity (subtype).
+  describe('fan identity', () => {
+    const fans = (accessory: any) => accessory.services.filter((s: any) => s.UUID === 'Fanv2');
+
+    function cachedWith(subtype?: string) {
+      const uuid = platform.api.hap.uuid.generate('VENTILATOR:ABC123DEF456');
+      const cached = platform.api.platformAccessory('Air Exchanger', uuid);
+      const fan = subtype
+        ? cached.addService(MockService.Fanv2, 'Air Exchanger', subtype)
+        : cached.addService(MockService.Fanv2, 'Air Exchanger');
+      cached.addService.mockClear();
+      platform.restored_accessories[uuid] = cached;
+      return { cached, fan };
+    }
+
+    test('replaces the fan cached without a subtype', () => {
+      const { cached, fan } = cachedWith();
+      new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' });
+
+      expect(cached.removeService).toHaveBeenCalledTimes(1);
+      expect(cached.removeService).toHaveBeenCalledWith(fan);
+      const now = fans(cached);
+      expect(now).toHaveLength(1);
+      expect(now[0]).not.toBe(fan);
+      expect(now[0].subtype).toBe(VENTILATOR_SUBTYPE);
+      expect(platform.api.updatePlatformAccessories).toHaveBeenLastCalledWith([cached]);
+    });
+
+    test('the new fan has the 10% slider and its name', () => {
+      const { cached } = cachedWith();
+      new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' });
+      const fan = fans(cached)[0];
+
+      expect(fan.getCharacteristic(MockCharacteristic.RotationSpeed).setProps.mock.calls[0][0])
+        .toEqual({ minValue: 0, maxValue: 100, minStep: 10 });
+      expect(fan.addOptionalCharacteristic).toHaveBeenCalledWith(MockCharacteristic.ConfiguredName);
+      expect(fan.setCharacteristic).toHaveBeenCalledWith(MockCharacteristic.Name, 'Air Exchanger');
+      expect(fan.setCharacteristic).toHaveBeenCalledWith(MockCharacteristic.ConfiguredName, 'Air Exchanger');
+    });
+
+    test('keeps a fan already cached under the subtype, and a rename made in the Home app', () => {
+      const { cached, fan } = cachedWith(VENTILATOR_SUBTYPE);
+      fan.getCharacteristic(MockCharacteristic.ConfiguredName).value = 'Fresh Air';
+      new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' });
+
+      expect(cached.removeService).not.toHaveBeenCalled();
+      expect(cached.addService).not.toHaveBeenCalledWith(MockService.Fanv2, expect.anything(), expect.anything());
+      expect(fans(cached)).toEqual([fan]);
+      expect(fan.setCharacteristic).not.toHaveBeenCalledWith(MockCharacteristic.ConfiguredName, expect.anything());
+    });
+
+    test('a new accessory gets the fan under the subtype', () => {
+      const vent = new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' });
+      expect(fans(vent.accessory).map((s: any) => s.subtype)).toEqual([VENTILATOR_SUBTYPE]);
+    });
   });
 });
 

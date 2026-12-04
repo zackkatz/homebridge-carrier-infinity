@@ -5,6 +5,11 @@ import { BaseAccessory } from './accessory_base';
 import { VentilatorService, ventilatorSpeeds } from './characteristics_ventilator';
 import { VentilatorAuto } from './accessory_ventilator_auto';
 
+// Identity of the fan service. Change it whenever the speed slider's range
+// changes: the Home app keeps the range it first saw for a control, and a new
+// subtype makes it a new control (see replaceService).
+export const VENTILATOR_SUBTYPE = 'ventilator-v2';
+
 export class VentilatorAccessory extends BaseAccessory {
 
   protected ID(context: Record<string, string>): string {
@@ -18,9 +23,8 @@ export class VentilatorAccessory extends BaseAccessory {
   ) {
     super(platform, context);
 
-    const service = this.accessory.getService(this.platform.Service.Fanv2) ||
-      this.accessory.addService(this.platform.Service.Fanv2, context.name);
-    service.setCharacteristic(this.platform.Characteristic.Name, context.name);
+    const service = this.replaceService(this.platform.Service.Fanv2, context.name, VENTILATOR_SUBTYPE);
+    this.nameService(service, context.name);
     this.removeSpeedSwitches();
     new VentilatorService(this.platform, this.accessory.context).wrap(service);
     this.setupAuto(service, auto);

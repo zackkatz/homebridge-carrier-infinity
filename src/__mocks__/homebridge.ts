@@ -83,7 +83,8 @@ export function mockPlatformAccessory(name = 'MockAccessory', uuid = 'mock-uuid'
     },
     getService: jest.fn((type: any) => {
       const key = typeof type === 'string' ? type : (type?.UUID || String(type));
-      return services[key] || null;
+      // As hap-nodejs: the first service of the type, whatever its subtype
+      return services[key] || Object.values(services).find((s: any) => s.UUID === key) || null;
     }),
     getServiceById: jest.fn((type: any, subtype: string) => {
       const key = `${typeof type === 'string' ? type : (type?.UUID || String(type))}:${subtype}`;
@@ -93,6 +94,7 @@ export function mockPlatformAccessory(name = 'MockAccessory', uuid = 'mock-uuid'
       const typeKey = typeof type === 'string' ? type : (type?.UUID || String(type));
       const key = subtype ? `${typeKey}:${subtype}` : typeKey;
       const svc = mockService(displayName || typeKey);
+      svc.UUID = typeKey;
       svc.subtype = subtype;
       services[key] = svc;
       return svc;
