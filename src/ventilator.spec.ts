@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { mockService, MockCharacteristic, MockService, MockHapStatusError, mockAPI } from './__mocks__/homebridge';
 import { mockSystemModel } from './__mocks__/system_model';
-import { VentilatorService, VENTILATOR_MANUAL_EVENT, sliderStep, ventPercent2Speed, ventSpeed2Percent } from './characteristics_ventilator';
+import { VentilatorService, VENTILATOR_MANUAL_EVENT, ventPercent2Speed, ventSpeed2Percent } from './characteristics_ventilator';
 import { VentilatorAccessory } from './accessory_ventilator';
 import { VentilatorAutoController, autoLevelFor, autoStepsFromConfig, DEFAULT_AUTO_STEPS } from './ventilator_auto';
 import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel, detectVentilatorSpeeds } from './helpers';
@@ -82,20 +82,26 @@ describe('ventilator speed set detection', () => {
 });
 
 describe('ventilator slider positions', () => {
-  test('six speeds: 20% steps without Low 75%, which shows as 60%', () => {
-    expect(SIX.map(speed => ventSpeed2Percent(speed, SIX))).toEqual([20, 40, 60, 60, 80, 100]);
-    expect([0, 20, 40, 60, 80, 100].map(p => ventPercent2Speed(p, SIX))).toEqual([null, 'low25', 'low50', 'low100', 'med', 'high']);
-    expect(sliderStep(SIX)).toBe(20);
+  test('six speeds sit at their airflow: 10, 20, 30, 40, 70, 100%', () => {
+    expect(SIX.map(speed => ventSpeed2Percent(speed, SIX))).toEqual([10, 20, 30, 40, 70, 100]);
+    expect([10, 20, 30, 40, 70, 100].map(p => ventPercent2Speed(p, SIX))).toEqual(SIX);
   });
 
-  test('three speeds: 33/67/100%', () => {
+  test('a position between speeds snaps to the nearest, ties to the faster', () => {
+    expect(ventPercent2Speed(50, SIX)).toBe('low100');
+    expect(ventPercent2Speed(60, SIX)).toBe('med');
+    expect(ventPercent2Speed(55, SIX)).toBe('med');
+    expect(ventPercent2Speed(90, SIX)).toBe('high');
+  });
+
+  test('three speeds: 40/70/100%', () => {
     const three = ['low', 'med', 'high'];
-    expect(three.map(speed => ventSpeed2Percent(speed, three))).toEqual([33, 67, 100]);
-    expect(ventPercent2Speed(50, three)).toBe('med');
+    expect(three.map(speed => ventSpeed2Percent(speed, three))).toEqual([40, 70, 100]);
+    expect(ventPercent2Speed(10, three)).toBe('low');
   });
 
-  test('any position above 0 is at least the lowest speed', () => {
-    expect(ventPercent2Speed(1, SIX)).toBe('low25');
+  test('0% is off', () => {
+    expect(ventPercent2Speed(0, SIX)).toBeNull();
   });
 });
 
@@ -110,15 +116,15 @@ describe('VentilatorService', () => {
     new VentilatorService(wrapPlatform(system) as any, context).wrap(service);
   });
 
-  test('the slider moves in 20% steps', () => {
+  test('the slider moves in 10% steps', () => {
     const props = service.getCharacteristic(MockCharacteristic.RotationSpeed).setProps.mock.calls[0][0];
-    expect(props).toEqual({ minValue: 0, maxValue: 100, minStep: 20 });
+    expect(props).toEqual({ minValue: 0, maxValue: 100, minStep: 10 });
   });
 
   test('shows the profile speed when on', async () => {
     system.config.getActivityVentilator.mockResolvedValue(['manual', 'med']);
     expect(await readValue(service, MockCharacteristic.Active)).toBe(1);
-    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(80);
+    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(70);
   });
 
   test('shows off and 0% when the profile is off', async () => {
@@ -136,8 +142,8 @@ describe('VentilatorService', () => {
   test('setting a speed turns it on at that speed and announces a manual change', async () => {
     const manual = jest.fn();
     system.events.on(VENTILATOR_MANUAL_EVENT, manual);
-    await setter(service, MockCharacteristic.RotationSpeed)(60);
-    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'low100', SIX);
+    await setter(service, MockCharacteristic.RotationSpeed)(30);
+    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'low75', SIX);
     expect(manual).toHaveBeenCalled();
   });
 
@@ -254,36 +260,58 @@ describe('VentilatorAutoController', () => {
 });
 
 describe('AirthingsClient', () => {
-  function fakeHttp(devices: any[], samples: Record<string, any>) {
+  function fakeHttp(results: any[], devices: any[] | Error = []) {
     return {
       post: jest.fn().mockResolvedValue({ data: { access_token: 'tok', expires_in: 3600 } }),
-      get: jest.fn((url: string) => {
-        if (url.endsWith('/devices')) {
-          return Promise.resolve({ data: { devices } });
+      get: jest.fn((url: string): Promise<any> => {
+        if (url.endsWith('/accounts')) {
+          return Promise.resolve({ data: { accounts: [{ id: 'acc1' }] } });
         }
-        const id = url.split('/devices/')[1].split('/')[0];
-        return samples[id] instanceof Error ? Promise.reject(samples[id]) : Promise.resolve({ data: { data: samples[id] } });
+        if (url.endsWith('/accounts/acc1/devices')) {
+          return devices instanceof Error ? Promise.reject(devices) : Promise.resolve({ data: { devices } });
+        }
+        if (url.includes('/accounts/acc1/sensors')) {
+          return Promise.resolve({ data: { results, hasNext: false, totalPages: 1 } });
+        }
+        return Promise.reject(new Error(`unexpected ${url}`));
       }),
     };
   }
 
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
+
   test('returns fresh CO2 readings only from CO2 sensors', async () => {
-    const now = Date.now() / 1000;
     const http = fakeHttp(
       [
-        { id: 1, sensors: ['co2', 'temp'], segment: { name: 'Office' } },
-        { id: 2, sensors: ['temp'], segment: { name: 'Basement' } },
-        { id: 3, sensors: ['co2'], segment: { name: 'Bedroom' } },
-        { id: 4, sensors: ['co2'], segment: { name: 'Old' } },
-        { id: 5, sensors: ['co2'], segment: { name: 'Broken' } },
+        { serialNumber: '1', sensors: [{ sensorType: 'co2', value: 615 }, { sensorType: 'temp', value: 21 }], recorded: ago(1) },
+        { serialNumber: '2', sensors: [{ sensorType: 'temp', value: 18 }], recorded: ago(1) },
+        { serialNumber: '3', sensors: [{ sensorType: 'co2', value: 493 }], recorded: ago(2) },
+        { serialNumber: '4', sensors: [{ sensorType: 'co2', value: 900 }], recorded: ago(60) },
+        { serialNumber: '5', sensors: [{ sensorType: 'co2', value: 700 }] },
       ],
-      { 1: { co2: 615, time: now - 60 }, 3: { co2: 493, time: now - 120 }, 4: { co2: 900, time: now - 3600 }, 5: new Error('500') },
+      [{ serialNumber: '1', name: 'Office' }, { serialNumber: '3', name: 'Bedroom' }],
     );
     const client = new AirthingsClient('id', 'secret', 30, http as any);
     const readings = await client.readings();
     expect(readings.map(r => [r.name, r.co2])).toEqual([['Office', 615], ['Bedroom', 493]]);
     expect(http.post).toHaveBeenCalledTimes(1);
     expect(http.post.mock.calls[0][1]).toContain('grant_type=client_credentials');
+  });
+
+  test('each later check is a single request', async () => {
+    const http = fakeHttp([{ serialNumber: '1', sensors: [{ sensorType: 'co2', value: 615 }], recorded: ago(1) }]);
+    const client = new AirthingsClient('id', 'secret', 30, http as any);
+    await client.readings(); // looks up the account and device names once
+    http.get.mockClear();
+    await client.readings();
+    expect(http.get).toHaveBeenCalledTimes(1);
+    expect(http.get.mock.calls[0][0]).toBe('https://consumer-api.airthings.com/v1/accounts/acc1/sensors?unit=metric');
+  });
+
+  test('falls back to serial numbers when names are unavailable', async () => {
+    const http = fakeHttp([{ serialNumber: '7', sensors: [{ sensorType: 'co2', value: 640 }], recorded: ago(1) }], new Error('429'));
+    const readings = await new AirthingsClient('id', 'secret', 30, http as any).readings();
+    expect(readings).toEqual([{ name: '7', co2: 640, ageMinutes: 1 }]);
   });
 });
 

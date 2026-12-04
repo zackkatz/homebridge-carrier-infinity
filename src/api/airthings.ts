@@ -2,13 +2,17 @@
  * Airthings consumer API client: current CO2 from every sensor on an account.
  *
  * Uses the client-credentials login (scope read:device:current_values).
+ * Airthings allows 120 requests an hour per client, shared with anything
+ * else using the same client (such as homebridge-airthings), so each check
+ * is one request: the account's sensors endpoint returns every device. The
+ * account id is looked up once and device names once an hour.
  * Readings older than maxAgeMinutes are dropped, so a sensor with a dead
  * battery or out of hub range can't hold the ventilator speed up or down.
  */
 import Axios, { AxiosInstance } from 'axios';
 
 export const AIRTHINGS_TOKEN_URL = 'https://accounts-api.airthings.com/v1/token';
-export const AIRTHINGS_API_URL = 'https://ext-api.airthings.com/v1';
+export const AIRTHINGS_API_URL = 'https://consumer-api.airthings.com/v1';
 const DEVICE_LIST_TTL_MS = 60 * 60 * 1000;
 
 export interface Co2Reading {
@@ -17,16 +21,18 @@ export interface Co2Reading {
   ageMinutes: number;
 }
 
-interface AirthingsDevice {
-  id: string;
-  name: string;
+interface SensorResult {
+  serialNumber: string;
+  sensors?: { sensorType: string; value: number }[];
+  recorded?: string;
 }
 
 export class AirthingsClient {
   private token = '';
   private tokenExpires = 0;
-  private devices: AirthingsDevice[] | null = null;
-  private devicesFetched = 0;
+  private accountId = '';
+  private names: Record<string, string> | null = null;
+  private namesFetched = 0;
   private readonly http: AxiosInstance;
 
   constructor(
@@ -67,32 +73,48 @@ export class AirthingsClient {
     }
   }
 
-  async co2Devices(): Promise<AirthingsDevice[]> {
-    if (!this.devices || Date.now() - this.devicesFetched > DEVICE_LIST_TTL_MS) {
-      const data = await this.get<{ devices?: { id: string | number; sensors?: string[]; segment?: { name?: string } }[] }>('/devices');
-      this.devices = (data.devices || [])
-        .filter(d => (d.sensors || []).some(s => String(s).toLowerCase() === 'co2'))
-        .map(d => ({ id: String(d.id), name: d.segment?.name || String(d.id) }));
-      this.devicesFetched = Date.now();
+  private async account(): Promise<string> {
+    if (!this.accountId) {
+      const data = await this.get<{ accounts?: { id: string }[] }>('/accounts');
+      const id = data.accounts?.[0]?.id;
+      if (!id) {
+        throw new Error('Airthings returned no account');
+      }
+      this.accountId = id;
     }
-    return this.devices;
+    return this.accountId;
   }
 
-  /** Fresh CO2 readings; sensors that fail or report stale data are skipped. */
-  async readings(): Promise<Co2Reading[]> {
-    const devices = await this.co2Devices();
-    const results = await Promise.all(devices.map(async device => {
+  /** Device names by serial number, refreshed once an hour (they change only when renamed). */
+  private async deviceNames(account: string): Promise<Record<string, string>> {
+    if (!this.names || Date.now() - this.namesFetched > DEVICE_LIST_TTL_MS) {
       try {
-        const data = (await this.get<{ data?: { co2?: number; time?: number } }>(`/devices/${device.id}/latest-samples`)).data || {};
-        const ageMs = Date.now() - (data.time || 0) * 1000;
-        if (typeof data.co2 !== 'number' || ageMs > this.maxAgeMinutes * 60 * 1000) {
-          return null;
-        }
-        return { name: device.name, co2: data.co2, ageMinutes: Math.round(ageMs / 60000) };
+        const data = await this.get<{ devices?: { serialNumber: string; name?: string }[] }>(`/accounts/${account}/devices`);
+        this.names = Object.fromEntries((data.devices || []).map(d => [String(d.serialNumber), d.name || String(d.serialNumber)]));
+        this.namesFetched = Date.now();
       } catch {
-        return null;
+        // Names are only for the log; serial numbers will do
+        this.names = this.names || {};
       }
-    }));
-    return results.filter((r): r is Co2Reading => r !== null);
+    }
+    return this.names;
+  }
+
+  /** Fresh CO2 readings from every CO2 sensor, in one request. */
+  async readings(): Promise<Co2Reading[]> {
+    const account = await this.account();
+    const names = await this.deviceNames(account);
+    const data = await this.get<{ results?: SensorResult[] }>(`/accounts/${account}/sensors?unit=metric`);
+    const readings: Co2Reading[] = [];
+    for (const result of data.results || []) {
+      const co2 = (result.sensors || []).find(s => s.sensorType === 'co2');
+      const ageMs = Date.now() - (result.recorded ? Date.parse(result.recorded) : 0);
+      if (!co2 || typeof co2.value !== 'number' || !(ageMs <= this.maxAgeMinutes * 60 * 1000)) {
+        continue;
+      }
+      const serial = String(result.serialNumber);
+      readings.push({ name: names[serial] || serial, co2: co2.value, ageMinutes: Math.round(ageMs / 60000) });
+    }
+    return readings;
   }
 }
