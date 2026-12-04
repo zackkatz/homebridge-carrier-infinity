@@ -1308,6 +1308,29 @@ describe('ventilator config', () => {
     expect(values).toEqual(expect.arrayContaining(['low50', 'med', 'high', 'low100']));
   });
 
+  test('turning back on restores the speed from before it was turned off (Bryant saves high while off)', async () => {
+    const { model } = create();
+    const on = mockSystemConfig();
+    on.humidityHome = { ...on.humidityHome, venthtg: 'manual', ventspdhtg: 'low75', ventclg: 'manual', ventspdclg: 'low75' };
+    await model.config.setActivityVentilator('home', false, null);
+    model.config.mutations[0](on, mockSystemStatus());
+    model.config.mutations = [];
+    const off = mockSystemConfig();
+    off.humidityHome = { ...off.humidityHome, venthtg: 'off', ventspdhtg: 'high', ventclg: 'off', ventspdclg: 'high' };
+    await model.config.setActivityVentilator('home', true, null);
+    const input = model.config.mutations[0](off, mockSystemStatus()) as any;
+    expect([input.humidityHome.venthtg, input.humidityHome.ventspdhtg, input.humidityHome.ventspdclg]).toEqual(['manual', 'low75', 'low75']);
+  });
+
+  test('turning on with no remembered speed uses Low 100%', async () => {
+    const { model } = create();
+    const off = mockSystemConfig();
+    off.humidityHome = { ...off.humidityHome, venthtg: 'off', ventspdhtg: 'high', ventclg: 'off', ventspdclg: 'high' };
+    await model.config.setActivityVentilator('home', true, null);
+    const input = model.config.mutations[0](off, mockSystemStatus()) as any;
+    expect(input.humidityHome.ventspdhtg).toBe('low100');
+  });
+
   test('only the newest pending ventilator change is kept', async () => {
     const { model } = create();
     await model.config.setActivityVentilator('home', true, 'high');

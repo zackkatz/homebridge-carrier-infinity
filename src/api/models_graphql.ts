@@ -623,6 +623,20 @@ export class SystemConfigModelReadOnlyGraphQL {
     return activity !== ACTIVITY.AWAY && activity !== ACTIVITY.VACATION;
   }
 
+  // Bryant stores 'high' as the speed of a ventilator that is turned off, so
+  // the last speed seen while it was on is kept per profile to restore it.
+  protected readonly lastVentilatorSpeed: Record<string, string> = {};
+
+  protected static ventilatorProfileKey(activity: string): string {
+    return activity === ACTIVITY.AWAY ? 'humidityAway' : activity === ACTIVITY.VACATION ? 'humidityVacation' : 'humidityHome';
+  }
+
+  protected rememberVentilatorSpeed(activity: string, humidityConfig: { venthtg?: string; ventspdhtg?: string }): void {
+    if (humidityConfig.venthtg && humidityConfig.venthtg !== STATUS.OFF && humidityConfig.ventspdhtg) {
+      this.lastVentilatorSpeed[SystemConfigModelReadOnlyGraphQL.ventilatorProfileKey(activity)] = humidityConfig.ventspdhtg;
+    }
+  }
+
   async getVentilatorPresent(): Promise<boolean> {
     await this.fetch();
     return this.unified.getConfig().cfgvent === STATUS.ON;
@@ -637,6 +651,7 @@ export class SystemConfigModelReadOnlyGraphQL {
   async getActivityVentilator(activity: string): Promise<[string, string]> {
     await this.fetch();
     const humidityConfig = this.getHumidityConfig(activity) || {};
+    this.rememberVentilatorSpeed(activity, humidityConfig);
     if (this.unified.getConfig().mode === SYSTEM_MODE.COOL) {
       return [humidityConfig.ventclg || STATUS.OFF, humidityConfig.ventspdclg || ''];
     }
@@ -1022,6 +1037,7 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
           : 'humidityHome';
       const humidityInput: HumidityConfigInput = { ...(config?.[activityKey] || {}) };
       if (on === false) {
+        this.rememberVentilatorSpeed(activity, humidityInput);
         humidityInput.venthtg = VENTILATOR_MODE.OFF;
         humidityInput.ventclg = VENTILATOR_MODE.OFF;
       } else if (speed) {
@@ -1030,14 +1046,18 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
         humidityInput.ventclg = VENTILATOR_MODE.MANUAL;
         humidityInput.ventspdhtg = speed;
         humidityInput.ventspdclg = speed;
+        this.lastVentilatorSpeed[activityKey] = speed;
       } else if (on === true) {
         // Keep AUTO or MANUAL; a ventilator that was off comes back in MANUAL
+        // A ventilator that was off comes back in MANUAL at the speed it had
+        // before (Bryant saves 'high' while off), else Low 100% / Low.
+        const remembered = this.lastVentilatorSpeed[activityKey];
+        const restore = remembered && speeds.includes(remembered) ? remembered
+          : speeds.includes('low100') ? 'low100' : speeds[0];
         for (const [mode, spd] of [['venthtg', 'ventspdhtg'], ['ventclg', 'ventspdclg']] as const) {
           if (!humidityInput[mode] || humidityInput[mode] === VENTILATOR_MODE.OFF) {
             humidityInput[mode] = VENTILATOR_MODE.MANUAL;
-            if (!humidityInput[spd] || !speeds.includes(humidityInput[spd] as string)) {
-              humidityInput[spd] = speeds.includes('low100') ? 'low100' : speeds[0];
-            }
+            humidityInput[spd] = restore;
           }
         }
       }
