@@ -100,7 +100,7 @@ With `showHumidifierDehumidifier`:
 - **Humidifier**: on/off and target (5–45%) per comfort profile (`humidifier`, `rhtg`).
 - **Dehumidify target**: Home is 46–58% in 2% steps; Away and Vacation are 55, 60 or 65%, or None (codes 12/13/14/15). The Home profile always dehumidifies when cooling; turning the dehumidifier off applies to Away and Vacation only (sets None).
 - Over-cool and the `humid` setting are left unchanged by HomeKit.
-- `humidifierOnly`: the tile controls only the humidifier (on/off and its target). Dehumidifying is done by the air conditioner, so the Auto/Dehumidifier modes and the dehumidify slider are left out.
+- `humidifierOnly`: the tile controls only the humidifier (on/off and its target). Dehumidifying is done by the air conditioner, so the Auto/Dehumidifier modes and the dehumidify slider are left out. The slider runs 0–45% in 5% steps (the Home app mishandles a slider that doesn't start at 0); 0% turns the humidifier off.
 
 ## Outdoor sensor name
 

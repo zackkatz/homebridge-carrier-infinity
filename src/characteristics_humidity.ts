@@ -223,8 +223,23 @@ class HumidifierOnlyTargetState extends ThermostatCharacteristicWrapper {
 }
 
 class HumidifierOnlyTargetPoint extends TargetHumidifyPoint {
-  // Bryant's humidify targets: 5-45% in 5% steps, as in the Bryant app.
-  props = {minValue: 5, maxValue: 45, minStep: 5};
+  // Bryant's humidify targets are 5-45% in 5% steps, as in the Bryant app.
+  // The slider starts at 0 because the Home app mishandles one that doesn't:
+  // with 5-45% its top sent 40%. 0% turns the humidifier off.
+  props = {minValue: 0, maxValue: 45, minStep: 5};
+
+  set = async (value) => {
+    const activity_name = await this.getActivity();
+    const percent = Number(value);
+    if (percent <= 0) {
+      this.log.info('Humidifier turned off from the HomeKit slider (0%).');
+      await this.system.config.setHumidityConfig(activity_name, STATUS.OFF);
+      return;
+    }
+    const rounded = Math.round(Math.min(45, Math.max(5, percent)) / 5) * 5;
+    this.log.info(`Humidifier target from HomeKit: ${percent}% (set to ${rounded}%).`);
+    await this.system.config.setHumidityConfig(activity_name, undefined, undefined, rounded);
+  };
 }
 
 export class ThermostatRHService extends MultiWrapper {
