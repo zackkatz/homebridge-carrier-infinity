@@ -50,7 +50,7 @@
   ],
   "dependencies": {
     "async-mutex": "^0.5.0",
-    "axios": "^1.13.4",
+    "axios": "^1.22.0",
     "object-hash": "^3.0.0",
     "typescript-memoize": "^1.1.1",
     "typescript-retry-decorator": "^2.5.3"
