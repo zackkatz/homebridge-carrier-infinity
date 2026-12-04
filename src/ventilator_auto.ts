@@ -19,11 +19,14 @@ export interface VentilatorAutoStepConfig {
   speed: string;
 }
 
+// One step per 100 ppm from 400 (about outdoor air) to 900, one per speed.
 export const DEFAULT_AUTO_STEPS: VentilatorAutoStep[] = [
   { from: 0, level: 0 },
-  { from: 400, level: 2 },
-  { from: 600, level: 4 },
-  { from: 750, level: 5 },
+  { from: 400, level: 1 },
+  { from: 500, level: 2 },
+  { from: 600, level: 3 },
+  { from: 700, level: 4 },
+  { from: 800, level: 5 },
   { from: 900, level: 6 },
 ];
 

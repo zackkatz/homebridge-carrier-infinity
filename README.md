@@ -73,15 +73,17 @@ Add `ventilatorAuto` with an Airthings API client (client credentials, scope `re
   "airthingsClientSecret": "...",
   "steps": [
     { "from": 0, "speed": "off" },
-    { "from": 400, "speed": "low50" },
-    { "from": 600, "speed": "low100" },
-    { "from": 750, "speed": "med" },
+    { "from": 400, "speed": "low25" },
+    { "from": 500, "speed": "low50" },
+    { "from": 600, "speed": "low75" },
+    { "from": 700, "speed": "low100" },
+    { "from": 800, "speed": "med" },
     { "from": 900, "speed": "high" }
   ]
 }
 ```
 
-Every 5 minutes (`intervalMinutes`) it reads CO2 from every Airthings sensor and sets the speed from the highest reading. It speeds up at once and slows down only after `confirmations` (2) readings in a row at least `deadband` (50) ppm below the current step. Readings older than `maxAgeMinutes` (30) are ignored. Any manual ventilator change, in HomeKit or the Carrier/Bryant app, turns Auto off. High fresh-air rates dry the house in cold weather; pair Auto with a humidifier or keep the winter steps lower.
+These are also the defaults when `steps` is left out. Every 5 minutes (`intervalMinutes`) it reads CO2 from every Airthings sensor and sets the speed from the highest reading. It speeds up at once and slows down only after `confirmations` (2) readings in a row at least `deadband` (50) ppm below the current step. Readings older than `maxAgeMinutes` (30) are ignored. Any manual ventilator change, in HomeKit or the Carrier/Bryant app, turns Auto off. High fresh-air rates dry the house in cold weather; pair Auto with a humidifier or keep the winter steps lower.
 
 ## Humidity (corrected to the owner's manual)
 

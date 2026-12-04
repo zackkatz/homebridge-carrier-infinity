@@ -105,28 +105,30 @@ describe('VentilatorService', () => {
 });
 
 describe('VentilatorAutoController', () => {
-  test('maps CO2 to the default steps (off, low50, low100, med, high)', () => {
+  test('maps CO2 to the default steps (one speed per 100 ppm from 400)', () => {
     expect(autoLevelFor(350, DEFAULT_AUTO_STEPS)).toBe(0);
-    expect(autoLevelFor(400, DEFAULT_AUTO_STEPS)).toBe(2);
-    expect(autoLevelFor(615, DEFAULT_AUTO_STEPS)).toBe(4);
-    expect(autoLevelFor(750, DEFAULT_AUTO_STEPS)).toBe(5);
+    expect(autoLevelFor(400, DEFAULT_AUTO_STEPS)).toBe(1);
+    expect(autoLevelFor(550, DEFAULT_AUTO_STEPS)).toBe(2);
+    expect(autoLevelFor(615, DEFAULT_AUTO_STEPS)).toBe(3);
+    expect(autoLevelFor(750, DEFAULT_AUTO_STEPS)).toBe(4);
+    expect(autoLevelFor(899, DEFAULT_AUTO_STEPS)).toBe(5);
     expect(autoLevelFor(1400, DEFAULT_AUTO_STEPS)).toBe(6);
   });
 
   test('steps up at once and down only after two low readings past the deadband', () => {
     const c = new VentilatorAutoController();
-    expect(c.decide(950, 2)).toBe(6);
-    expect(c.decide(615, 5)).toBe(5);
-    expect(c.decide(615, 5)).toBe(4);
-    expect(c.decide(580, 4)).toBe(4); // inside the 50 ppm band below 600
-    expect(c.decide(540, 4)).toBe(4);
-    expect(c.decide(560, 4)).toBe(4); // back in the band resets the count
-    expect(c.decide(540, 4)).toBe(4);
-    expect(c.decide(530, 4)).toBe(2);
+    expect(c.decide(950, 1)).toBe(6);
+    expect(c.decide(615, 6)).toBe(6);
+    expect(c.decide(615, 6)).toBe(3);
+    expect(c.decide(580, 3)).toBe(3); // inside the 50 ppm band below 600
+    expect(c.decide(540, 3)).toBe(3);
+    expect(c.decide(560, 3)).toBe(3); // back in the band resets the count
+    expect(c.decide(540, 3)).toBe(3);
+    expect(c.decide(530, 3)).toBe(2);
   });
 
   test('falls back to the default steps when given none', () => {
-    expect(new VentilatorAutoController([]).decide(615, 4)).toBe(4);
+    expect(new VentilatorAutoController([]).decide(615, 3)).toBe(3);
   });
 
   test('reads config steps by speed name', () => {
@@ -209,7 +211,7 @@ describe('VentilatorAutoAccessory', () => {
 
   test('leaves the speed alone when it already matches', async () => {
     readings.mockResolvedValue([{ name: 'Office', co2: 615, ageMinutes: 1 }]);
-    system.config.getActivityVentilator.mockResolvedValue(['manual', 'low100']);
+    system.config.getActivityVentilator.mockResolvedValue(['manual', 'low75']);
     await make().tick();
     expect(system.config.setActivityVentilator).not.toHaveBeenCalled();
   });
@@ -232,9 +234,9 @@ describe('VentilatorAutoAccessory', () => {
 
   test('a speed changed elsewhere after the grace period turns Auto off', async () => {
     readings.mockResolvedValue([{ name: 'Office', co2: 615, ageMinutes: 1 }]);
-    system.config.getActivityVentilator.mockResolvedValue(['manual', 'low100']);
+    system.config.getActivityVentilator.mockResolvedValue(['manual', 'low75']);
     const auto = make();
-    await auto.tick(); // records 50% as Auto's level
+    await auto.tick(); // records Low 75% as Auto's level
     system.config.getActivityVentilator.mockResolvedValue(['manual', 'high']);
     jest.setSystemTime(Date.now() + 5 * 60 * 1000);
     await auto.tick();
