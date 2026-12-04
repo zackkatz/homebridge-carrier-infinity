@@ -1,7 +1,7 @@
 import { CarrierInfinityHomebridgePlatform } from './platform';
-import { AccessoryInformation } from './characteristics_base';
+import { AccessoryInformation, safeSetProps } from './characteristics_base';
 import { BaseAccessory } from './accessory_base';
-import { VentilatorService } from './characteristics_ventilator';
+import { VentilatorService, ventilatorSpeeds } from './characteristics_ventilator';
 
 export class VentilatorAccessory extends BaseAccessory {
 
@@ -19,6 +19,15 @@ export class VentilatorAccessory extends BaseAccessory {
       this.accessory.addService(this.platform.Service.Fanv2, context.name);
     service.setCharacteristic(this.platform.Characteristic.Name, context.name);
     new VentilatorService(this.platform, this.accessory.context).wrap(service);
+
+    // Size the speed slider to the system's speed set (six or three)
+    ventilatorSpeeds(this.system, context.ventilatorSpeeds).then(speeds => {
+      safeSetProps(
+        service.getCharacteristic(this.platform.Characteristic.RotationSpeed),
+        { minValue: 0, maxValue: speeds.length, minStep: 1 },
+      );
+      this.log.info(`Ventilator speeds: ${speeds.join(', ')}`);
+    }).catch(e => this.log.debug('Could not detect ventilator speeds:', String(e)));
 
     new AccessoryInformation(
       this.platform,

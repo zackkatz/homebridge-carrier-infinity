@@ -1290,6 +1290,24 @@ describe('ventilator config', () => {
     expect(input.humidityHome.ventspdhtg).toBe('low25');
   });
 
+  test('turning on a three-speed system falls back to low, not low100', async () => {
+    const { model } = create();
+    const config = mockSystemConfig();
+    config.humidityHome = { ...config.humidityHome, venthtg: 'off', ventspdhtg: '', ventclg: 'off', ventspdclg: '' };
+    await model.config.setActivityVentilator('home', true, null, ['low', 'med', 'high']);
+    const input = model.config.mutations[0](config, mockSystemStatus()) as any;
+    expect([input.humidityHome.ventspdhtg, input.humidityHome.ventspdclg]).toEqual(['low', 'low']);
+  });
+
+  test('getVentilatorSpeedValues lists every saved speed', async () => {
+    const { model, response } = create();
+    const c = response.infinitySystems[0].config;
+    Object.assign(c.humidityHome, { ventspdhtg: 'low50', ventspdclg: 'med' });
+    Object.assign(c.humidityAway, { ventspdhtg: 'high', ventspdclg: 'low100' });
+    const values = await model.config.getVentilatorSpeedValues();
+    expect(values).toEqual(expect.arrayContaining(['low50', 'med', 'high', 'low100']));
+  });
+
   test('only the newest pending ventilator change is kept', async () => {
     const { model } = create();
     await model.config.setActivityVentilator('home', true, 'high');

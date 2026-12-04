@@ -1,5 +1,5 @@
 import { CharacteristicValue } from 'homebridge';
-import { AWAY_DEHUMIDIFY_CODES, FAN_MODE, VENTILATOR_AUTO_SPEEDS, VENTILATOR_SPEEDS } from './api/constants';
+import { AWAY_DEHUMIDIFY_CODES, FAN_MODE, VENTILATOR_SPEEDS, VENTILATOR_THREE_SPEEDS } from './api/constants';
 
 export function convertSystemTemp2CharTemp(temp: number, units: string): CharacteristicValue {
   if (units === 'F') {
@@ -166,22 +166,41 @@ export function getZoneDisplayName(
 }
 
 /*
- * Ventilator speed <-> HomeKit RotationSpeed level (0-6, step 1):
- * 1-6 = low25, low50, low75, low100, med, high (manual mode). Auto-mode
- * maximum speeds read as low = 4, med = 5, high = 6. 0 means off.
+ * Ventilator speeds. Newer systems have six MANUAL speeds (VENTILATOR_SPEEDS:
+ * low25, low50, low75, low100, med, high); older ones have three
+ * (VENTILATOR_THREE_SPEEDS: low, med, high). The HomeKit slider runs 0..N
+ * over whichever set the system uses; 0 means off.
  */
-export function convertSystemVentSpeed2CharLevel(speed: string): number {
-  const manual = VENTILATOR_SPEEDS.indexOf(speed);
-  if (manual !== -1) {
-    return manual + 1;
+export function detectVentilatorSpeeds(values: Array<string | undefined>, override?: string): string[] {
+  if (override === 'six') {
+    return VENTILATOR_SPEEDS;
   }
-  const auto = VENTILATOR_AUTO_SPEEDS.indexOf(speed);
-  return auto === -1 ? 4 : auto + 4;
+  if (override === 'three') {
+    return VENTILATOR_THREE_SPEEDS;
+  }
+  // low25..low100 only exist on six-speed systems; plain 'low' only on
+  // three-speed ones. med/high exist in both, so anything else is ambiguous:
+  // use three speeds, whose values every system accepts.
+  if (values.some(v => v !== undefined && v.startsWith('low') && v !== 'low')) {
+    return VENTILATOR_SPEEDS;
+  }
+  return VENTILATOR_THREE_SPEEDS;
 }
 
-export function convertCharLevel2SystemVentSpeed(level: number): string {
-  const i = Math.min(VENTILATOR_SPEEDS.length, Math.max(1, Math.round(Number(level)))) - 1;
-  return VENTILATOR_SPEEDS[i];
+export function convertSystemVentSpeed2CharLevel(speed: string, speeds: string[] = VENTILATOR_SPEEDS): number {
+  const i = speeds.indexOf(speed);
+  if (i !== -1) {
+    return i + 1;
+  }
+  // A value from the other set: low -> low100 on six-speed systems, any lowNN -> low
+  const mapped = speed === 'low' ? 'low100' : speed.startsWith('low') ? 'low' : speed;
+  const j = speeds.indexOf(mapped);
+  return j !== -1 ? j + 1 : Math.ceil(speeds.length / 2);
+}
+
+export function convertCharLevel2SystemVentSpeed(level: number, speeds: string[] = VENTILATOR_SPEEDS): string {
+  const i = Math.min(speeds.length, Math.max(1, Math.round(Number(level)))) - 1;
+  return speeds[i];
 }
 
 /*

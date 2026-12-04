@@ -6,7 +6,7 @@ import { mockService, MockCharacteristic, MockService, MockHapStatusError, mockA
 import { mockSystemModel } from './__mocks__/system_model';
 import { VentilatorService, VENTILATOR_MANUAL_EVENT } from './characteristics_ventilator';
 import { VentilatorAutoController, autoLevelFor, autoStepsFromConfig, DEFAULT_AUTO_STEPS } from './ventilator_auto';
-import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel } from './helpers';
+import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel, detectVentilatorSpeeds } from './helpers';
 import { VentilatorAutoAccessory } from './accessory_ventilator_auto';
 import { AirthingsClient } from './api/airthings';
 
@@ -15,6 +15,8 @@ jest.mock('./helper_logging', () => ({
     info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn(), log: jest.fn(), success: jest.fn(),
   })),
 }));
+
+const SIX = ['low25', 'low50', 'low75', 'low100', 'med', 'high'];
 
 const context = { serialNumber: 'ABC123DEF456', name: 'Ventilator', zone: '1', holdBehavior: 'forever', holdArgument: '' };
 
@@ -45,7 +47,7 @@ const setter = (service: any, charConst: any) => service.getCharacteristic(charC
 describe('ventilator speed conversion', () => {
   test.each([
     ['low25', 1], ['low50', 2], ['low75', 3], ['low100', 4], ['med', 5], ['high', 6],
-    ['low', 4], ['weird', 4],
+    ['low', 4], ['weird', 3],
   ])('%s -> level %i', (speed, level) => {
     expect(convertSystemVentSpeed2CharLevel(speed as string)).toBe(level);
   });
@@ -53,6 +55,42 @@ describe('ventilator speed conversion', () => {
     'level %d -> %s', (level, speed) => {
       expect(convertCharLevel2SystemVentSpeed(level as number)).toBe(speed);
     });
+});
+
+describe('ventilator speed set detection', () => {
+  test('six speeds when any lowNN value is saved', () => {
+    expect(detectVentilatorSpeeds(['med', 'low50'])).toEqual(['low25', 'low50', 'low75', 'low100', 'med', 'high']);
+  });
+  test('three speeds for plain low/med/high or anything ambiguous', () => {
+    expect(detectVentilatorSpeeds(['low', 'high'])).toEqual(['low', 'med', 'high']);
+    expect(detectVentilatorSpeeds(['med', 'high'])).toEqual(['low', 'med', 'high']);
+    expect(detectVentilatorSpeeds([])).toEqual(['low', 'med', 'high']);
+  });
+  test('the ventilatorSpeeds option overrides detection', () => {
+    expect(detectVentilatorSpeeds(['low'], 'six')).toHaveLength(6);
+    expect(detectVentilatorSpeeds(['low50'], 'three')).toHaveLength(3);
+    expect(detectVentilatorSpeeds(['low50'], 'auto')).toHaveLength(6);
+  });
+  test('three-speed conversion', () => {
+    const three = ['low', 'med', 'high'];
+    expect(convertSystemVentSpeed2CharLevel('med', three)).toBe(2);
+    expect(convertSystemVentSpeed2CharLevel('low50', three)).toBe(1);
+    expect(convertCharLevel2SystemVentSpeed(3, three)).toBe('high');
+    expect(convertCharLevel2SystemVentSpeed(6, three)).toBe('high');
+  });
+});
+
+describe('VentilatorService on a three-speed system', () => {
+  test('writes low/med/high and reads on a 0-3 scale', async () => {
+    const system = mockSystemModel();
+    system.config.getVentilatorSpeedValues.mockResolvedValue(['low', 'med']);
+    system.config.getActivityVentilator.mockResolvedValue(['manual', 'med']);
+    const service = mockService();
+    new VentilatorService(wrapPlatform(system) as any, context).wrap(service);
+    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(2);
+    await setter(service, MockCharacteristic.RotationSpeed)(3);
+    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'high', ['low', 'med', 'high']);
+  });
 });
 
 describe('VentilatorService', () => {
@@ -87,20 +125,20 @@ describe('VentilatorService', () => {
     const manual = jest.fn();
     system.events.on(VENTILATOR_MANUAL_EVENT, manual);
     await setter(service, MockCharacteristic.RotationSpeed)(6);
-    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'high');
+    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'high', SIX);
     expect(manual).toHaveBeenCalled();
   });
 
   test('0% turns it off', async () => {
     await setter(service, MockCharacteristic.RotationSpeed)(0);
-    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', false, null);
+    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', false, null, SIX);
   });
 
   test('Active off/on keeps the speed', async () => {
     await setter(service, MockCharacteristic.Active)(0);
-    expect(system.config.setActivityVentilator).toHaveBeenLastCalledWith('home', false, null);
+    expect(system.config.setActivityVentilator).toHaveBeenLastCalledWith('home', false, null, SIX);
     await setter(service, MockCharacteristic.Active)(1);
-    expect(system.config.setActivityVentilator).toHaveBeenLastCalledWith('home', true, null);
+    expect(system.config.setActivityVentilator).toHaveBeenLastCalledWith('home', true, null, SIX);
   });
 });
 
@@ -135,6 +173,8 @@ describe('VentilatorAutoController', () => {
     expect(autoStepsFromConfig([
       { from: 0, speed: 'off' }, { from: 400, speed: 'low25' }, { from: 900, speed: 'high' }, { from: 1000, speed: 'turbo' },
     ])).toEqual([{ from: 0, level: 0 }, { from: 400, level: 1 }, { from: 900, level: 6 }]);
+    expect(autoStepsFromConfig([{ from: 400, speed: 'low' }, { from: 800, speed: 'high' }], ['low', 'med', 'high']))
+      .toEqual([{ from: 400, level: 1 }, { from: 800, level: 3 }]);
   });
 });
 
@@ -206,7 +246,7 @@ describe('VentilatorAutoAccessory', () => {
     system.config.getActivityVentilator.mockResolvedValue(['manual', 'low100']);
     const auto = make();
     await auto.tick();
-    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'high');
+    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'high', SIX);
   });
 
   test('leaves the speed alone when it already matches', async () => {

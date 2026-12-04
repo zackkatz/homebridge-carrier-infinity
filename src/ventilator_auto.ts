@@ -13,13 +13,21 @@ export interface VentilatorAutoStep {
   level: number;
 }
 
+// Three-speed systems: low from 400, medium from 600, high from 800.
+export const DEFAULT_AUTO_STEPS_THREE: VentilatorAutoStep[] = [
+  { from: 0, level: 0 },
+  { from: 400, level: 1 },
+  { from: 600, level: 2 },
+  { from: 800, level: 3 },
+];
+
 /** A step as written in config: a ventilator speed name or 'off'. */
 export interface VentilatorAutoStepConfig {
   from: number;
   speed: string;
 }
 
-// One step per 100 ppm from 400 (about outdoor air) to 900, one per speed.
+// Six-speed systems: one step per 100 ppm from 400 (about outdoor air) to 900.
 export const DEFAULT_AUTO_STEPS: VentilatorAutoStep[] = [
   { from: 0, level: 0 },
   { from: 400, level: 1 },
@@ -30,11 +38,17 @@ export const DEFAULT_AUTO_STEPS: VentilatorAutoStep[] = [
   { from: 900, level: 6 },
 ];
 
-/** Converts config steps ({from, speed}) to levels; unknown speeds are dropped. */
-export function autoStepsFromConfig(steps: VentilatorAutoStepConfig[] | undefined): VentilatorAutoStep[] {
+/**
+ * Converts config steps ({from, speed}) to levels in the given speed set;
+ * speeds the set doesn't have are dropped.
+ */
+export function autoStepsFromConfig(
+  steps: VentilatorAutoStepConfig[] | undefined,
+  speeds: string[] = VENTILATOR_SPEEDS,
+): VentilatorAutoStep[] {
   const out: VentilatorAutoStep[] = [];
   for (const step of steps || []) {
-    const level = step.speed === 'off' ? 0 : VENTILATOR_SPEEDS.indexOf(step.speed) + 1;
+    const level = step.speed === 'off' ? 0 : speeds.indexOf(step.speed) + 1;
     const known = step.speed === 'off' || level > 0;
     if (known && Number.isFinite(Number(step.from))) {
       out.push({ from: Number(step.from), level });

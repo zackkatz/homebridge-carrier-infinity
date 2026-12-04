@@ -101,7 +101,7 @@ export class CarrierInfinityHomebridgePlatform implements DynamicPlatformPlugin 
         const baseName = this.config['ventilatorName'] || 'Ventilator';
         const ventName = systemCount > 1 ? `${systemName} ${baseName}` : baseName;
         // The ventilator follows the comfort profile of the first zone's activity
-        const context_vent = {...context_system, zone: zones[0]};
+        const context_vent = {...context_system, zone: zones[0], ventilatorSpeeds: this.config['ventilatorSpeeds'] || 'auto'};
         new VentilatorAccessory(this, {...context_vent, name: ventName});
         const auto = this.config['ventilatorAuto'];
         if (auto && auto.airthingsClientId && auto.airthingsClientSecret) {

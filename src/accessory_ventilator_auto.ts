@@ -4,10 +4,16 @@ import { CharacteristicValue, Service } from 'homebridge';
 import { CarrierInfinityHomebridgePlatform } from './platform';
 import { AccessoryInformation } from './characteristics_base';
 import { BaseAccessory } from './accessory_base';
-import { VENTILATOR_MANUAL_EVENT } from './characteristics_ventilator';
 import { ACTIVITY, STATUS } from './api/constants';
 import { AirthingsClient } from './api/airthings';
-import { VentilatorAutoController, VentilatorAutoStepConfig, autoStepsFromConfig } from './ventilator_auto';
+import {
+  DEFAULT_AUTO_STEPS,
+  DEFAULT_AUTO_STEPS_THREE,
+  VentilatorAutoController,
+  VentilatorAutoStepConfig,
+  autoStepsFromConfig,
+} from './ventilator_auto';
+import { VENTILATOR_MANUAL_EVENT, ventilatorSpeeds } from './characteristics_ventilator';
 import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel } from './helpers';
 
 export interface VentilatorAutoConfig {
@@ -32,7 +38,8 @@ const OUTSIDE_CHANGE_GRACE_MS = 4 * 60 * 1000;
  * is kept in a small file in the Homebridge storage folder.
  */
 export class VentilatorAutoAccessory extends BaseAccessory {
-  private readonly controller: VentilatorAutoController;
+  private controller: VentilatorAutoController | null = null;
+  private speeds: string[] = [];
   private readonly airthings: AirthingsClient;
   private readonly stateFile: string;
   private readonly switchService: Service;
@@ -52,7 +59,6 @@ export class VentilatorAutoAccessory extends BaseAccessory {
     airthings?: AirthingsClient,
   ) {
     super(platform, context);
-    this.controller = new VentilatorAutoController(autoStepsFromConfig(options.steps), options.deadband ?? 50, options.confirmations ?? 2);
     this.airthings = airthings ||
       new AirthingsClient(options.airthingsClientId, options.airthingsClientSecret, options.maxAgeMinutes ?? 30);
     this.stateFile = path.join(this.platform.api.user.storagePath(), `carrier-infinity-ventilator-auto-${context.serialNumber}.json`);
@@ -98,7 +104,7 @@ export class VentilatorAutoAccessory extends BaseAccessory {
     }
     this.on = on;
     this.saveState();
-    this.controller.reset();
+    this.controller?.reset();
     this.lastAutoLevel = null;
     this.switchService.getCharacteristic(this.platform.Characteristic.On).updateValue(on);
     this.log.info(`Ventilator Auto ${on ? 'on' : 'off'} (${why}).`);
@@ -108,7 +114,20 @@ export class VentilatorAutoAccessory extends BaseAccessory {
   }
 
   private speedName(level: number): string {
-    return level > 0 ? convertCharLevel2SystemVentSpeed(level) : 'off';
+    return level > 0 ? convertCharLevel2SystemVentSpeed(level, this.speeds) : 'off';
+  }
+
+  /** (Re)builds the controller when the system's speed set is known or changes. */
+  private async ensureController(): Promise<VentilatorAutoController> {
+    const speeds = await ventilatorSpeeds(this.system, this.context.ventilatorSpeeds);
+    if (!this.controller || speeds.join() !== this.speeds.join()) {
+      this.speeds = speeds;
+      const configured = autoStepsFromConfig(this.options.steps, speeds);
+      const steps = configured.length ? configured
+        : speeds.length === 3 ? DEFAULT_AUTO_STEPS_THREE : DEFAULT_AUTO_STEPS;
+      this.controller = new VentilatorAutoController(steps, this.options.deadband ?? 50, this.options.confirmations ?? 2);
+    }
+    return this.controller;
   }
 
   private async activity(): Promise<string> {
@@ -125,9 +144,10 @@ export class VentilatorAutoAccessory extends BaseAccessory {
     }
     this.running = true;
     try {
+      const controller = await this.ensureController();
       const activity = await this.activity();
       const [mode, speed] = await this.system.config.getActivityVentilator(activity);
-      const current = mode === STATUS.OFF ? 0 : convertSystemVentSpeed2CharLevel(speed);
+      const current = mode === STATUS.OFF ? 0 : convertSystemVentSpeed2CharLevel(speed, this.speeds);
 
       const settled = Date.now() - this.lastAutoAt > OUTSIDE_CHANGE_GRACE_MS;
       if (this.lastAutoLevel !== null && settled && current !== this.lastAutoLevel) {
@@ -141,7 +161,7 @@ export class VentilatorAutoAccessory extends BaseAccessory {
         return;
       }
       const top = readings.reduce((a, b) => (b.co2 > a.co2 ? b : a));
-      const target = this.controller.decide(top.co2, current);
+      const target = controller.decide(top.co2, current);
       if (target === current) {
         this.lastAutoLevel = current;
         this.log.debug(`Ventilator Auto: CO2 ${top.co2} ppm (${top.name}), staying at ${this.speedName(current)}.`);
@@ -153,7 +173,8 @@ export class VentilatorAutoAccessory extends BaseAccessory {
       await this.system.config.setActivityVentilator(
         activity,
         target > 0,
-        target > 0 ? convertCharLevel2SystemVentSpeed(target) : null,
+        target > 0 ? convertCharLevel2SystemVentSpeed(target, this.speeds) : null,
+        this.speeds,
       );
     } catch (e) {
       this.log.warn('Ventilator Auto check failed:', e instanceof Error ? e.message : String(e));

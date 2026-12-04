@@ -643,6 +643,21 @@ export class SystemConfigModelReadOnlyGraphQL {
     return [humidityConfig.venthtg || STATUS.OFF, humidityConfig.ventspdhtg || ''];
   }
 
+  /** Every ventilator speed value saved in the three comfort profiles. */
+  async getVentilatorSpeedValues(): Promise<string[]> {
+    await this.fetch();
+    const config = this.unified.getConfig();
+    const values: string[] = [];
+    for (const profile of [config.humidityHome, config.humidityAway, config.humidityVacation]) {
+      for (const v of [profile?.ventspdhtg, profile?.ventspdclg]) {
+        if (v) {
+          values.push(v);
+        }
+      }
+    }
+    return values;
+  }
+
   async getActivityHumidifierTarget(activity: string): Promise<number> {
     await this.fetch();
     const humidityConfig = this.getHumidityConfig(activity);
@@ -993,7 +1008,12 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
    * ventilator was off. Only the newest pending ventilator change is sent, so
    * a burst of slider values becomes one API call.
    */
-  async setActivityVentilator(activity: string, on: boolean | null, speed: string | null): Promise<void> {
+  async setActivityVentilator(
+    activity: string,
+    on: boolean | null,
+    speed: string | null,
+    speeds: string[] = VENTILATOR_SPEEDS,
+  ): Promise<void> {
     this.log.debug(`Setting ventilator for ${activity}:`, on === null ? '' : `on=${on}`, speed ? `speed=${speed}` : '');
 
     const m: ConfigMutationGraphQL = (config, _status) => {
@@ -1005,7 +1025,7 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
         humidityInput.venthtg = VENTILATOR_MODE.OFF;
         humidityInput.ventclg = VENTILATOR_MODE.OFF;
       } else if (speed) {
-        // The six speeds (low25 ... high) are MANUAL-mode settings
+        // The speeds chosen in HomeKit are MANUAL-mode settings
         humidityInput.venthtg = VENTILATOR_MODE.MANUAL;
         humidityInput.ventclg = VENTILATOR_MODE.MANUAL;
         humidityInput.ventspdhtg = speed;
@@ -1015,8 +1035,8 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
         for (const [mode, spd] of [['venthtg', 'ventspdhtg'], ['ventclg', 'ventspdclg']] as const) {
           if (!humidityInput[mode] || humidityInput[mode] === VENTILATOR_MODE.OFF) {
             humidityInput[mode] = VENTILATOR_MODE.MANUAL;
-            if (!humidityInput[spd] || !VENTILATOR_SPEEDS.includes(humidityInput[spd] as string)) {
-              humidityInput[spd] = 'low100';
+            if (!humidityInput[spd] || !speeds.includes(humidityInput[spd] as string)) {
+              humidityInput[spd] = speeds.includes('low100') ? 'low100' : speeds[0];
             }
           }
         }

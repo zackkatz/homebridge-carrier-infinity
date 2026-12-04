@@ -38,8 +38,10 @@ export const SUBSCRIPTION = {
 // Low 100% (percent of each hour at low speed), Medium, High.
 export const VENTILATOR_SPEEDS = ['low25', 'low50', 'low75', 'low100', 'med', 'high'];
 
-// In AUTO mode the speed is the maximum the system may use.
-export const VENTILATOR_AUTO_SPEEDS = ['low', 'med', 'high'];
+// Older systems (and AUTO mode, where the speed is the maximum the system may
+// use) have three speeds.
+export const VENTILATOR_THREE_SPEEDS = ['low', 'med', 'high'];
+export const VENTILATOR_AUTO_SPEEDS = VENTILATOR_THREE_SPEEDS;
 
 export const VENTILATOR_MODE = {
   OFF: 'off',

@@ -54,6 +54,7 @@ export function mockSystemModel(serialNumber = 'ABC123DEF456') {
     setHumidityConfig: jest.fn().mockResolvedValue(undefined),
     getVentilatorPresent: jest.fn().mockResolvedValue(true),
     getActivityVentilator: jest.fn().mockResolvedValue(['manual', 'med']),
+    getVentilatorSpeedValues: jest.fn().mockResolvedValue(['low100', 'low50', 'high']),
     setActivityVentilator: jest.fn().mockResolvedValue(undefined),
   };
 
