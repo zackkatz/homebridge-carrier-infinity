@@ -87,6 +87,14 @@ Add `ventilatorAuto` with an Airthings API client (client credentials, scope `re
 
 These are also the defaults when `steps` is left out. Every 5 minutes (`intervalMinutes`) it reads CO2 from every Airthings sensor and sets the speed from the highest reading. It speeds up at once and slows down only after `confirmations` (2) readings in a row at least `deadband` (50) ppm below the current step. Readings older than `maxAgeMinutes` (30) are ignored. Any manual ventilator change, in HomeKit or the Carrier/Bryant app, turns Auto off. High fresh-air rates dry the house in cold weather; pair Auto with a humidifier or keep the winter steps lower.
 
+## Comfort activity switches (Touch-n-Go)
+
+With `showZoneComfortActivityControls`, each zone gets a "Comfort Activity" accessory with five switches:
+- **Wake, Away, Home, Sleep**: the switch for the zone's current activity is on. Turning one on holds the zone at that activity; the hold ends as set in `holdBehavior` (by default at the next scheduled activity). Turning the current one off removes the hold and returns to the schedule. Turning off a switch that isn't current is refused.
+- **Manual Hold**: on while any hold is active, including a temperature change from HomeKit or the thermostat. Turning it on holds the current activity; turning it off returns to the schedule.
+
+A hold set to end at the next activity skips schedule periods that are switched off.
+
 ## Humidity (corrected to the owner's manual)
 
 With `showHumidifierDehumidifier`:

@@ -2,7 +2,7 @@ import { CarrierInfinityHomebridgePlatform } from './platform';
 import { AccessoryInformation, ThermostatCharacteristicWrapper } from './characteristics_base';
 import { BaseAccessory } from './accessory_base';
 import { ACTIVITY, STATUS } from './api/constants';
-import { CharacteristicValue, UnknownContext } from 'homebridge';
+import { CharacteristicValue, Service, UnknownContext } from 'homebridge';
 
 class Activity extends ThermostatCharacteristicWrapper {
   ctype = this.Characteristic.On;
@@ -66,6 +66,17 @@ export class ComfortActivityAccessory extends BaseAccessory {
     return `ComfortActivity:${context.serialNumber}:${context.zone}`;
   }
 
+  // A switch named in the Home app. Switch services list Configured Name only
+  // as optional, so it is declared first to avoid HAP's startup warning.
+  private namedSwitch(name: string, sub_type: string): Service {
+    const service = this.useService(this.platform.Service.Switch, name, sub_type);
+    const configuredName = this.platform.Characteristic.ConfiguredName;
+    if (!service.testCharacteristic(configuredName)) {
+      service.addOptionalCharacteristic(configuredName);
+    }
+    return service.setCharacteristic(configuredName, name);
+  }
+
   constructor(
     platform: CarrierInfinityHomebridgePlatform,
     context: Record<string, string>,
@@ -74,14 +85,7 @@ export class ComfortActivityAccessory extends BaseAccessory {
 
     // Make this first to make it the primary service and show up first
     new HoldActivity(this.platform, this.accessory.context).wrap(
-      this.useService(
-        this.platform.Service.Switch,
-        'Manual Hold',
-        'hold',
-      ).setCharacteristic(
-        this.platform.Characteristic.ConfiguredName,
-        'Manual Hold',
-      ),
+      this.namedSwitch('Manual Hold', 'hold'),
     );
 
     [
@@ -96,16 +100,7 @@ export class ComfortActivityAccessory extends BaseAccessory {
           this.platform,
           this.accessory.context,
           activity,
-        ).wrap(
-          this.useService(
-            this.platform.Service.Switch,
-            switch_name,
-            activity,
-          ).setCharacteristic(
-            this.platform.Characteristic.ConfiguredName,
-            switch_name,
-          ),
-        );
+        ).wrap(this.namedSwitch(switch_name, activity));
       },
     );
 

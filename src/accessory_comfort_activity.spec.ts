@@ -157,6 +157,8 @@ describe('ComfortActivityAccessory', () => {
           MockCharacteristic.ConfiguredName,
           expect.any(String),
         );
+        // Declared as optional first, so HAP logs no warning at startup
+        expect(service.addOptionalCharacteristic).toHaveBeenCalledWith(MockCharacteristic.ConfiguredName);
       }
     });
 

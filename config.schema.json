@@ -57,10 +57,11 @@
         "required": true
       },
       "showZoneComfortActivityControls": {
-        "title": "Show Per-Zone Touch-n-Go Switches [beta]",
+        "title": "Show Per-Zone Touch-n-Go Switches",
         "type": "boolean",
         "default": false,
-        "required": true
+        "required": true,
+        "description": "Adds a switch for each comfort activity (Wake, Away, Home, Sleep) and a Manual Hold switch to each zone. Turning an activity on holds the zone at it, ending as set in Hold Behavior; turning it off returns to the schedule."
       },
       "showHumidifierDehumidifier": {
         "title": "Show Humidifier/Dehumidifier Control",
