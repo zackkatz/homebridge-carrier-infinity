@@ -49,19 +49,18 @@ This is a standalone plugin for Homebridge that talks directly to the Infinity/E
 
 ## Ventilator (air exchanger)
 
-Set `showVentilatorControl` to `true` to add a fan for the ventilator (ERV/HRV). It appears only if the system reports one (`cfgvent` on). The speed slider has the six MANUAL fresh-air settings from the Evolution Connex / Infinity owner's manual:
+Set `showVentilatorControl` to `true` to add a fan for the ventilator (ERV/HRV). It appears only if the system reports one (`cfgvent` on). The fan turns it on and off, and a switch for each speed picks one of the six MANUAL fresh-air settings from the Evolution Connex / Infinity owner's manual. Turning a speed on turns the others off; turning the running speed off turns the ventilator off. (Switches, not a slider: the Home app shows a fan slider as a percent, and six speeds don't divide 0–100% into round numbers.)
 
-| Slider | Setting | Meaning |
+| Switch | Setting | Meaning |
 |---|---|---|
-| 0% | Off | |
-| 17% | Low 25%, `low25` | low speed 15 minutes of each hour |
-| 33% | Low 50%, `low50` | low speed 30 minutes of each hour |
-| 50% | Low 75%, `low75` | low speed 45 minutes of each hour |
-| 67% | Low 100%, `low100` | low speed all the time |
-| 83% | Medium, `med` | |
-| 100% | High, `high` | |
+| Low 25 | Low 25%, `low25` | low speed 15 minutes of each hour |
+| Low 50 | Low 50%, `low50` | low speed 30 minutes of each hour |
+| Low 75 | Low 75%, `low75` | low speed 45 minutes of each hour |
+| Low 100 | Low 100%, `low100` | low speed all the time |
+| Medium | Medium, `med` | |
+| High | High, `high` | |
 
-Older systems have only three speeds (Low, Medium, High). The plugin detects which set a system uses from its saved settings (`low25`…`low100` mean six; plain `low` means three; anything else is treated as three, which every system accepts) and splits the 0–100% slider evenly over them: 17, 33, 50, 67, 83, 100% for six speeds, or 33, 67, 100% for three. Force it with `ventilatorSpeeds`: `"six"` or `"three"` (default `"auto"`). On a three-speed system, Auto `steps` use `low`, `med`, `high` (defaults: 400 low, 600 med, 800 high).
+Older systems have only three speeds (Low, Medium, High). The plugin detects which set a system uses from its saved settings (`low25`…`low100` mean six; plain `low` means three; anything else is treated as three, which every system accepts) and adds a switch for each (six, or Low, Medium and High). Force it with `ventilatorSpeeds`: `"six"` or `"three"` (default `"auto"`). On a three-speed system, Auto `steps` use `low`, `med`, `high` (defaults: 400 low, 600 med, 800 high).
 
 Changes apply to the comfort profile of the current activity (Home for home/wake/sleep/manual, Away, or Vacation), for both heating and cooling, and take 1–2 minutes to reach the system. A profile in AUTO fresh-air mode shows its maximum speed (Low = 4, Medium = 5, High = 6); choosing a speed switches it to MANUAL. `ventilatorName` renames the fan (default "Ventilator").
 

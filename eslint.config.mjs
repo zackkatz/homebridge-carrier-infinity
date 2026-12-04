@@ -34,6 +34,7 @@ export default tseslint.config(
             'mkdtemp',
             'tmpdir',
             'exchanger',
+            'subtype',
             'fs',
             'unref',
             'activityType',
