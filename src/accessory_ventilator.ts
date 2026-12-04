@@ -20,12 +20,12 @@ export class VentilatorAccessory extends BaseAccessory {
     service.setCharacteristic(this.platform.Characteristic.Name, context.name);
     new VentilatorService(this.platform, this.accessory.context).wrap(service);
 
-    // Size the speed slider to the system's speed set (six or three)
+    // A cached accessory may still carry the old 0-N slider range
+    safeSetProps(
+      service.getCharacteristic(this.platform.Characteristic.RotationSpeed),
+      { minValue: 0, maxValue: 100, minStep: 1 },
+    );
     ventilatorSpeeds(this.system, context.ventilatorSpeeds).then(speeds => {
-      safeSetProps(
-        service.getCharacteristic(this.platform.Characteristic.RotationSpeed),
-        { minValue: 0, maxValue: speeds.length, minStep: 1 },
-      );
       this.log.info(`Ventilator speeds: ${speeds.join(', ')}`);
     }).catch(e => this.log.debug('Could not detect ventilator speeds:', String(e)));
 

@@ -53,15 +53,15 @@ Set `showVentilatorControl` to `true` to add a fan for the ventilator (ERV/HRV).
 
 | Slider | Setting | Meaning |
 |---|---|---|
-| 0 | Off | |
-| 1 | Low 25%, `low25` | low speed 15 minutes of each hour |
-| 2 | Low 50%, `low50` | low speed 30 minutes of each hour |
-| 3 | Low 75%, `low75` | low speed 45 minutes of each hour |
-| 4 | Low 100%, `low100` | low speed all the time |
-| 5 | Medium, `med` | |
-| 6 | High, `high` | |
+| 0% | Off | |
+| 17% | Low 25%, `low25` | low speed 15 minutes of each hour |
+| 33% | Low 50%, `low50` | low speed 30 minutes of each hour |
+| 50% | Low 75%, `low75` | low speed 45 minutes of each hour |
+| 67% | Low 100%, `low100` | low speed all the time |
+| 83% | Medium, `med` | |
+| 100% | High, `high` | |
 
-Older systems have only three speeds (Low, Medium, High). The plugin detects which set a system uses from its saved settings (`low25`…`low100` mean six; plain `low` means three; anything else is treated as three, which every system accepts) and sizes the slider to match (0–6 or 0–3). Force it with `ventilatorSpeeds`: `"six"` or `"three"` (default `"auto"`). On a three-speed system, Auto `steps` use `low`, `med`, `high` (defaults: 400 low, 600 med, 800 high).
+Older systems have only three speeds (Low, Medium, High). The plugin detects which set a system uses from its saved settings (`low25`…`low100` mean six; plain `low` means three; anything else is treated as three, which every system accepts) and splits the 0–100% slider evenly over them: 17, 33, 50, 67, 83, 100% for six speeds, or 33, 67, 100% for three. Force it with `ventilatorSpeeds`: `"six"` or `"three"` (default `"auto"`). On a three-speed system, Auto `steps` use `low`, `med`, `high` (defaults: 400 low, 600 med, 800 high).
 
 Changes apply to the comfort profile of the current activity (Home for home/wake/sleep/manual, Away, or Vacation), for both heating and cooling, and take 1–2 minutes to reach the system. A profile in AUTO fresh-air mode shows its maximum speed (Low = 4, Medium = 5, High = 6); choosing a speed switches it to MANUAL. `ventilatorName` renames the fan (default "Ventilator").
 

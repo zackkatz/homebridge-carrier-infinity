@@ -81,14 +81,14 @@ describe('ventilator speed set detection', () => {
 });
 
 describe('VentilatorService on a three-speed system', () => {
-  test('writes low/med/high and reads on a 0-3 scale', async () => {
+  test('writes low/med/high and reads them as 33/67/100%', async () => {
     const system = mockSystemModel();
     system.config.getVentilatorSpeedValues.mockResolvedValue(['low', 'med']);
     system.config.getActivityVentilator.mockResolvedValue(['manual', 'med']);
     const service = mockService();
     new VentilatorService(wrapPlatform(system) as any, context).wrap(service);
-    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(2);
-    await setter(service, MockCharacteristic.RotationSpeed)(3);
+    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(67);
+    await setter(service, MockCharacteristic.RotationSpeed)(100);
     expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'high', ['low', 'med', 'high']);
   });
 });
@@ -106,7 +106,19 @@ describe('VentilatorService', () => {
   test('shows the profile speed when on', async () => {
     system.config.getActivityVentilator.mockResolvedValue(['manual', 'med']);
     expect(await readValue(service, MockCharacteristic.Active)).toBe(1);
-    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(5);
+    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(83);
+  });
+
+  test('the top speed reads as 100%', async () => {
+    system.config.getActivityVentilator.mockResolvedValue(['manual', 'high']);
+    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(100);
+  });
+
+  test('a percent picks the nearest speed, and any percent above 0 at least the lowest', async () => {
+    await setter(service, MockCharacteristic.RotationSpeed)(45);
+    expect(system.config.setActivityVentilator).toHaveBeenLastCalledWith('home', true, 'low75', SIX);
+    await setter(service, MockCharacteristic.RotationSpeed)(1);
+    expect(system.config.setActivityVentilator).toHaveBeenLastCalledWith('home', true, 'low25', SIX);
   });
 
   test('shows off and 0% when the profile is off', async () => {
@@ -124,7 +136,7 @@ describe('VentilatorService', () => {
   test('setting a speed turns it on at that speed and announces a manual change', async () => {
     const manual = jest.fn();
     system.events.on(VENTILATOR_MANUAL_EVENT, manual);
-    await setter(service, MockCharacteristic.RotationSpeed)(6);
+    await setter(service, MockCharacteristic.RotationSpeed)(100);
     expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'high', SIX);
     expect(manual).toHaveBeenCalled();
   });

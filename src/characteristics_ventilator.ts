@@ -4,8 +4,9 @@ import { STATUS } from './api/constants';
 import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel, detectVentilatorSpeeds } from './helpers';
 
 /*
- * Controls for the ventilator (air exchanger), shown as a fan with a 0..N
- * speed slider over the system's own MANUAL fresh-air speeds. Newer systems
+ * Controls for the ventilator (air exchanger), shown as a fan whose 0-100%
+ * slider is split evenly over the system's own MANUAL fresh-air speeds
+ * (six speeds: 17, 33, 50, 67, 83, 100%; three: 33, 67, 100%). Newer systems
  * have six (1 Low 25%, 2 Low 50%, 3 Low 75%, 4 Low 100%, 5 Medium, 6 High;
  * the percentages are minutes of each hour at low speed), older ones three
  * (Low, Medium, High). The set is detected from the saved settings, or forced
@@ -18,6 +19,19 @@ import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel, det
  * VENTILATOR_MANUAL_EVENT, which turns automatic CO2 control off.
  */
 export const VENTILATOR_MANUAL_EVENT = 'ventilator_manual_change';
+
+// The Home app shows RotationSpeed as a percent, so speed N of n is N/n of 100%.
+export function ventLevel2Percent(level: number, count: number): number {
+  return Math.round(level * 100 / count);
+}
+
+// Any percent above 0 picks the nearest speed, and at least the lowest.
+export function ventPercent2Level(percent: number, count: number): number {
+  if (percent <= 0) {
+    return 0;
+  }
+  return Math.min(count, Math.max(1, Math.round(percent * count / 100)));
+}
 
 export async function ventilatorSpeeds(
   system: { config: { getVentilatorSpeedValues(): Promise<string[]> } },
@@ -48,18 +62,18 @@ class VentilatorActive extends ThermostatCharacteristicWrapper {
 
 class VentilatorSpeed extends ThermostatCharacteristicWrapper {
   ctype = this.Characteristic.RotationSpeed;
-  props = { minValue: 0, maxValue: 6, minStep: 1 };
+  props = { minValue: 0, maxValue: 100, minStep: 1 };
 
   get = async () => {
     const [mode, speed] = await this.system.config.getActivityVentilator(await this.getActivity());
     const speeds = await ventilatorSpeeds(this.system, this.context.ventilatorSpeeds);
-    return mode === STATUS.OFF ? 0 : convertSystemVentSpeed2CharLevel(speed, speeds);
+    return mode === STATUS.OFF ? 0 : ventLevel2Percent(convertSystemVentSpeed2CharLevel(speed, speeds), speeds.length);
   };
 
   set = async (value: CharacteristicValue) => {
     this.system.events.emit(VENTILATOR_MANUAL_EVENT);
-    const level = Number(value);
     const speeds = await ventilatorSpeeds(this.system, this.context.ventilatorSpeeds);
+    const level = ventPercent2Level(Number(value), speeds.length);
     await this.system.config.setActivityVentilator(
       await this.getActivity(),
       level > 0,
