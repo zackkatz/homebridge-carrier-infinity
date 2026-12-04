@@ -159,15 +159,50 @@ describe('HumidifierService', () => {
     });
 
     describe('set', () => {
-      test('SET ACTIVE calls setHumidityConfig with humidifier on', async () => {
+      test('SET ACTIVE with no earlier choice turns on Auto (humidifier on)', async () => {
         const service = wrapHumidifierService(platform, context);
         const onSet = getOnSetHandler(service, MockCharacteristic.Active);
         await onSet(MockCharacteristic.Active.ACTIVE);
         expect(system.config.setHumidityConfig).toHaveBeenCalledWith(
           'home',
           STATUS.ON,
-          undefined,
+          STATUS.ON,
         );
+      });
+
+      test('SET ACTIVE returns to the last chosen mode', async () => {
+        const service = wrapHumidifierService(platform, context);
+        await getOnSetHandler(service, MockCharacteristic.TargetHumidifierDehumidifierState)(
+          MockCharacteristic.TargetHumidifierDehumidifierState.DEHUMIDIFIER);
+        await getOnSetHandler(service, MockCharacteristic.Active)(MockCharacteristic.Active.INACTIVE);
+        system.config.setHumidityConfig.mockClear();
+        await getOnSetHandler(service, MockCharacteristic.Active)(MockCharacteristic.Active.ACTIVE);
+        expect(system.config.setHumidityConfig).toHaveBeenCalledWith('home', STATUS.OFF, STATUS.ON);
+      });
+
+      test('Home profile reads INACTIVE after turning off, though it still dehumidifies', async () => {
+        system.config.getActivityHumidifierState.mockResolvedValue(STATUS.OFF);
+        system.config.getActivityDehumidifierState.mockResolvedValue(STATUS.ON);
+        const service = wrapHumidifierService(platform, context);
+        await getOnSetHandler(service, MockCharacteristic.Active)(MockCharacteristic.Active.INACTIVE);
+        expect(await getAsyncValue(service, MockCharacteristic.Active)).toBe(MockCharacteristic.Active.INACTIVE);
+      });
+
+      test('Home profile reads ACTIVE if the humidifier is turned on elsewhere after turning off', async () => {
+        system.config.getActivityHumidifierState.mockResolvedValue(STATUS.ON);
+        system.config.getActivityDehumidifierState.mockResolvedValue(STATUS.ON);
+        const service = wrapHumidifierService(platform, context);
+        await getOnSetHandler(service, MockCharacteristic.Active)(MockCharacteristic.Active.INACTIVE);
+        expect(await getAsyncValue(service, MockCharacteristic.Active)).toBe(MockCharacteristic.Active.ACTIVE);
+      });
+
+      test('Away profile with dehumidify on stays ACTIVE even after an earlier off', async () => {
+        system.config.getActivityHumidifierState.mockResolvedValue(STATUS.OFF);
+        system.config.getActivityDehumidifierState.mockResolvedValue(STATUS.ON);
+        system.config.humidifierChoices.away = { off: true };
+        system.config.getZoneActivity.mockResolvedValue('away');
+        const service = wrapHumidifierService(platform, context);
+        expect(await getAsyncValue(service, MockCharacteristic.Active)).toBe(MockCharacteristic.Active.ACTIVE);
       });
 
       test('SET INACTIVE calls setHumidityConfig with both off', async () => {
@@ -313,6 +348,26 @@ describe('HumidifierService', () => {
           STATUS.OFF,
           STATUS.ON,
         );
+      });
+
+      test('Home profile: Humidifier chosen reads back as Humidifier, not Auto', async () => {
+        system.config.getActivityHumidifierState.mockResolvedValue(STATUS.ON);
+        system.config.getActivityDehumidifierState.mockResolvedValue(STATUS.ON);
+        const service = wrapHumidifierService(platform, context);
+        await getOnSetHandler(service, MockCharacteristic.TargetHumidifierDehumidifierState)(
+          MockCharacteristic.TargetHumidifierDehumidifierState.HUMIDIFIER);
+        expect(await getAsyncValue(service, MockCharacteristic.TargetHumidifierDehumidifierState))
+          .toBe(MockCharacteristic.TargetHumidifierDehumidifierState.HUMIDIFIER);
+      });
+
+      test('Home profile: Auto chosen reads back as Auto', async () => {
+        system.config.getActivityHumidifierState.mockResolvedValue(STATUS.ON);
+        system.config.getActivityDehumidifierState.mockResolvedValue(STATUS.ON);
+        const service = wrapHumidifierService(platform, context);
+        await getOnSetHandler(service, MockCharacteristic.TargetHumidifierDehumidifierState)(
+          MockCharacteristic.TargetHumidifierDehumidifierState.HUMIDIFIER_OR_DEHUMIDIFIER);
+        expect(await getAsyncValue(service, MockCharacteristic.TargetHumidifierDehumidifierState))
+          .toBe(MockCharacteristic.TargetHumidifierDehumidifierState.HUMIDIFIER_OR_DEHUMIDIFIER);
       });
 
       test('SET AUTO calls setHumidityConfig with both on', async () => {

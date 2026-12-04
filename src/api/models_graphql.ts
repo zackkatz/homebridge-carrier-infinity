@@ -188,6 +188,9 @@ class UnifiedSystemModelGraphQL extends BaseModelGraphQL {
   protected data_object!: InfinitySystem;
   protected HASH_IGNORE_KEYS = new Set<string>(['timestamp', 'localTime', 'etag']);
   private last_updated = 0;
+  // Lays pending and not-yet-confirmed changes over fresh data before change
+  // events fire, so HomeKit never sees values from before a change.
+  public configOverlay?: (system: InfinitySystem) => void;
 
   constructor(
     protected readonly graphql_client: InfinityGraphQLClient,
@@ -214,6 +217,7 @@ class UnifiedSystemModelGraphQL extends BaseModelGraphQL {
     }
 
     this.data_object = system;
+    this.configOverlay?.(system);
     const new_hash = this.hashDataObject(system);
     this.data_object_hash = new_hash;
 
@@ -619,7 +623,7 @@ export class SystemConfigModelReadOnlyGraphQL {
     return !rclg || rclg === AWAY_DEHUMIDIFY_NONE ? STATUS.OFF : STATUS.ON;
   }
 
-  protected isHomeHumidityProfile(activity: string): boolean {
+  isHomeHumidityProfile(activity: string): boolean {
     return activity !== ACTIVITY.AWAY && activity !== ACTIVITY.VACATION;
   }
 
@@ -721,6 +725,13 @@ interface ConfigMutationGraphQL {
   (config: InfinitySystemConfig, status: InfinitySystemStatus): InfinityConfigInput | InfinityZoneActivityInput | InfinityZoneConfigInput;
 }
 
+export interface HumidifierChoice {
+  target?: 'humidify' | 'dehumidify' | 'auto';
+  off?: boolean;
+}
+
+type MutationInput = InfinityConfigInput | InfinityZoneActivityInput | InfinityZoneConfigInput;
+
 // Ventilator mutations are tagged so only the newest pending one is sent.
 type VentilatorMutation = ConfigMutationGraphQL & { ventilator?: boolean };
 
@@ -731,6 +742,11 @@ type VentilatorMutation = ConfigMutationGraphQL & { ventilator?: boolean };
  */
 export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
   mutations: ConfigMutationGraphQL[] = [];
+  // Changes already sent that Bryant does not show yet (it can take several
+  // seconds). Kept over fetched data until they show up or expire.
+  private sent: { input: MutationInput; expires: number }[] = [];
+  private landed = new WeakSet<object>();
+  static readonly SENT_OVERLAY_MS = 90 * 1000;
 
   constructor(
     protected readonly unified: UnifiedSystemModelGraphQL,
@@ -739,6 +755,61 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
     private readonly events: EventEmitter,
   ) {
     super(unified, log);
+    unified.configOverlay = system => this.overlay(system.config, system.status);
+  }
+
+  private overlay(config: InfinitySystemConfig, status: InfinitySystemStatus): void {
+    const now = Date.now();
+    this.sent = this.sent.filter(s => {
+      if (this.verifyMutationLanded(s.input, config)) {
+        this.landed.add(s.input);
+        return false;
+      }
+      return s.expires > now;
+    });
+    for (const s of this.sent) {
+      this.applyMutationToLocalConfig(s.input, config);
+    }
+    this.applyMutations(this.mutations, config, status);
+  }
+
+  // What was last chosen in HomeKit for each comfort profile. The Home
+  // profile always dehumidifies, so "Humidifier" and "Auto" both mean
+  // humidifier on, and "Off" means humidifier off; this tells them apart.
+  private humidifierChoice: Record<string, HumidifierChoice> = {};
+
+  getHumidifierChoice(activity: string): HumidifierChoice {
+    return this.humidifierChoice[SystemConfigModelReadOnlyGraphQL.ventilatorProfileKey(activity)] || {};
+  }
+
+  setHumidifierChoice(activity: string, choice: HumidifierChoice): void {
+    const key = SystemConfigModelReadOnlyGraphQL.ventilatorProfileKey(activity);
+    this.humidifierChoice[key] = { ...this.humidifierChoice[key], ...choice };
+  }
+
+  /** Queue a change, show it locally at once, and schedule the push. */
+  private queue(...ms: ConfigMutationGraphQL[]): void {
+    this.mutations.push(...ms);
+    let config: InfinitySystemConfig | undefined;
+    try {
+      config = this.unified.getConfig();
+    } catch {
+      // No data yet; the push fetches first.
+    }
+    if (config) {
+      this.applyMutations(ms, config, this.unified.getStatus());
+    }
+    this.push();
+  }
+
+  private applyMutations(ms: ConfigMutationGraphQL[], config: InfinitySystemConfig, status: InfinitySystemStatus): void {
+    for (const m of ms) {
+      try {
+        this.applyMutationToLocalConfig(m(config, status), config);
+      } catch (e) {
+        this.log.debug('Could not show a pending change locally:', String(e));
+      }
+    }
   }
 
   // Skip fetching new data when we have a dirty local state
@@ -778,6 +849,7 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
             const input = mutation(localConfig, status);
             await this.executeMutation(input);
             this.applyMutationToLocalConfig(input, localConfig);
+            this.sent.push({ input, expires: Date.now() + SystemConfigModelGraphQL.SENT_OVERLAY_MS });
             executedInputs.push(input);
           }
         }
@@ -794,10 +866,10 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
         }
 
         // Fetch fresh data and verify each mutation's fields landed
+        // The overlay marks each sent change that Bryant now shows.
         await this.unified.forceFreshFetch();
-        const actualConfig = this.unified.getConfig();
 
-        if (executedInputs.every(input => this.verifyMutationLanded(input, actualConfig))) {
+        if (executedInputs.every(input => this.landed.has(input))) {
           this.log.debug('Successful propagation to carrier api is confirmed.');
         } else {
           this.log.warn('Changes do not (yet?) appear to have propagated to the carrier api.');
@@ -927,8 +999,7 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
       } as InfinityConfigInput;
     };
 
-    this.mutations.push(m);
-    this.push();
+    this.queue(m);
   }
 
   async setZoneActivityHold(
@@ -948,8 +1019,7 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
       } as InfinityZoneConfigInput;
     };
 
-    this.mutations.push(m);
-    this.push();
+    this.queue(m);
   }
 
   async setZoneActivityManualHold(
@@ -1010,8 +1080,7 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
       } as InfinityZoneConfigInput;
     };
 
-    this.mutations.push(m1, m2);
-    this.push();
+    this.queue(m1, m2);
   }
 
   /**
@@ -1066,8 +1135,7 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
     (m as VentilatorMutation).ventilator = true;
 
     this.mutations = this.mutations.filter(x => !(x as VentilatorMutation).ventilator);
-    this.mutations.push(m);
-    this.push();
+    this.queue(m);
   }
 
   async setHumidityConfig(
@@ -1144,8 +1212,7 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
       return input;
     };
 
-    this.mutations.push(m);
-    this.push();
+    this.queue(m);
   }
 }
 

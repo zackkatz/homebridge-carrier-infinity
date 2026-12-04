@@ -15,6 +15,7 @@ import {
 import {
   LocationsModelGraphQL,
   SystemModelGraphQL,
+  SystemConfigModelGraphQL,
 } from './models_graphql';
 import { ACTIVITY, STATUS, SYSTEM_MODE } from './constants';
 
@@ -927,6 +928,73 @@ describe('SystemConfigModelGraphQL mutations', () => {
   });
 
   // ---------- setHumidityConfig ----------
+
+  describe('pending changes shown before Bryant reports them', () => {
+    function serverWith(humidifier: string) {
+      const response = mockGetInfinitySystemsResponse();
+      (response.infinitySystems[0].config as any).humidityHome.humidifier = humidifier;
+      return response;
+    }
+
+    function setup() {
+      const client = mockGraphQLClient();
+      let server = serverWith('off');
+      // Each fetch gets its own copy, as a real API response would
+      client.query.mockImplementation(async () => JSON.parse(JSON.stringify(server)));
+      client.mutate.mockResolvedValue({ updateInfinityConfig: { etag: 'new' } });
+      const model = new SystemModelGraphQL(client, 'ABC123DEF456');
+      return { model, client, setServer: (h: string) => { server = serverWith(h); } };
+    }
+
+    test('a fetch during the send never shows the old value', async () => {
+      const { model, client } = setup();
+      expect(await model.config.getActivityHumidifierState(ACTIVITY.HOME)).toBe('off');
+
+      const seen: string[] = [];
+      model.events.on('updated_config', () => {
+        seen.push((model.config as any).unified.getConfig().humidityHome.humidifier);
+      });
+
+      await model.config.setHumidityConfig(ACTIVITY.HOME, 'on', 'on');
+      // Shown at once, before the push runs
+      expect(await model.config.getActivityHumidifierState(ACTIVITY.HOME)).toBe('on');
+
+      // Push: re-read (server still says off), send, then check
+      await jest.advanceTimersByTimeAsync(8000);
+      expect(client.mutate).toHaveBeenCalledTimes(1);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every(v => v === 'on')).toBe(true);
+      expect(await model.config.getActivityHumidifierState(ACTIVITY.HOME)).toBe('on');
+    });
+
+    test('a sent change stays shown until Bryant reports it', async () => {
+      const { model, setServer } = setup();
+      await model.config.getActivityHumidifierState(ACTIVITY.HOME);
+      await model.config.setHumidityConfig(ACTIVITY.HOME, 'on', 'on');
+      await jest.advanceTimersByTimeAsync(8000);
+
+      // Bryant is slow: a poll 30 s later still says off
+      await jest.advanceTimersByTimeAsync(30000);
+      await (model.config as any).unified.forceFreshFetch();
+      expect(await model.config.getActivityHumidifierState(ACTIVITY.HOME)).toBe('on');
+
+      // Bryant catches up
+      setServer('on');
+      await (model.config as any).unified.forceFreshFetch();
+      expect(await model.config.getActivityHumidifierState(ACTIVITY.HOME)).toBe('on');
+      expect((model.config as any).sent).toHaveLength(0);
+    });
+
+    test('a change Bryant never takes stops being shown after 90 s', async () => {
+      const { model } = setup();
+      await model.config.getActivityHumidifierState(ACTIVITY.HOME);
+      await model.config.setHumidityConfig(ACTIVITY.HOME, 'on', 'on');
+      await jest.advanceTimersByTimeAsync(8000);
+      await jest.advanceTimersByTimeAsync(SystemConfigModelGraphQL.SENT_OVERLAY_MS);
+      await (model.config as any).unified.forceFreshFetch();
+      expect(await model.config.getActivityHumidifierState(ACTIVITY.HOME)).toBe('off');
+    });
+  });
 
   describe('setHumidityConfig', () => {
     test('queues a single mutation', async () => {

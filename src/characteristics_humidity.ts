@@ -11,28 +11,38 @@ class CurrentRH extends CharacteristicWrapper {
 class HumidifierActive extends ThermostatCharacteristicWrapper {
   ctype = this.Characteristic.Active;
   get = async () => {
-    // Check if humidifier or dehumidifier is configured to be on for current activity
     const activity_name = await this.getActivity();
     const [c_humidifier, c_dehumidifier] = await Promise.all([
       this.system.config.getActivityHumidifierState(activity_name),
       this.system.config.getActivityDehumidifierState(activity_name),
     ]);
-    if (c_humidifier === STATUS.OFF && c_dehumidifier === STATUS.OFF) {
+    const humidifierOff = c_humidifier === STATUS.OFF;
+    // The Home profile always dehumidifies, so "off" there means humidifier off.
+    const turnedOff = this.system.config.getHumidifierChoice(activity_name).off === true &&
+      this.system.config.isHomeHumidityProfile(activity_name);
+    if (humidifierOff && (c_dehumidifier === STATUS.OFF || turnedOff)) {
       return this.Characteristic.Active.INACTIVE;
-    } else {
-      return this.Characteristic.Active.ACTIVE;
     }
+    return this.Characteristic.Active.ACTIVE;
   };
 
   set = async (value) => {
     const activity_name = await this.getActivity();
-    const newState = value === this.Characteristic.Active.ACTIVE ? STATUS.ON : STATUS.OFF;
-    // When activating, turn on humidifier; when deactivating, turn off both
-    await this.system.config.setHumidityConfig(
-      activity_name,
-      newState,
-      value === this.Characteristic.Active.INACTIVE ? STATUS.OFF : undefined,
-    );
+    if (value === this.Characteristic.Active.INACTIVE) {
+      this.system.config.setHumidifierChoice(activity_name, { off: true });
+      await this.system.config.setHumidityConfig(activity_name, STATUS.OFF, STATUS.OFF);
+      return;
+    }
+    // Turning back on returns to the last mode chosen; humidifier on otherwise.
+    const choice = this.system.config.getHumidifierChoice(activity_name);
+    this.system.config.setHumidifierChoice(activity_name, { off: false });
+    if (choice.target === 'dehumidify') {
+      await this.system.config.setHumidityConfig(activity_name, STATUS.OFF, STATUS.ON);
+    } else if (choice.target === 'humidify') {
+      await this.system.config.setHumidityConfig(activity_name, STATUS.ON, STATUS.OFF);
+    } else {
+      await this.system.config.setHumidityConfig(activity_name, STATUS.ON, STATUS.ON);
+    }
   };
 }
 
@@ -66,7 +76,13 @@ class HumidifierTargetState extends ThermostatCharacteristicWrapper {
       this.system.config.getActivityHumidifierState(activity_name),
       this.system.config.getActivityDehumidifierState(activity_name),
     ]);
+    const choice = this.system.config.getHumidifierChoice(activity_name).target;
     if (humidifier === STATUS.ON && dehumidifier === STATUS.OFF) {
+      return this.Characteristic.TargetHumidifierDehumidifierState.HUMIDIFIER;
+    } else if (humidifier === STATUS.ON && choice === 'humidify' &&
+      this.system.config.isHomeHumidityProfile(activity_name)) {
+      // Home always dehumidifies, so humidifier on reads as Auto unless
+      // "Humidifier" was the mode chosen.
       return this.Characteristic.TargetHumidifierDehumidifierState.HUMIDIFIER;
     } else if (humidifier === STATUS.OFF && dehumidifier === STATUS.ON) {
       return this.Characteristic.TargetHumidifierDehumidifierState.DEHUMIDIFIER;
@@ -97,6 +113,10 @@ class HumidifierTargetState extends ThermostatCharacteristicWrapper {
         break;
     }
 
+    this.system.config.setHumidifierChoice(activity_name, {
+      target: humidifier === STATUS.ON ? (dehumidifier === STATUS.ON ? 'auto' : 'humidify') : 'dehumidify',
+      off: false,
+    });
     await this.system.config.setHumidityConfig(activity_name, humidifier, dehumidifier);
   };
 }

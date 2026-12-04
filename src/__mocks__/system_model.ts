@@ -52,6 +52,14 @@ export function mockSystemModel(serialNumber = 'ABC123DEF456') {
     setZoneActivityHold: jest.fn().mockResolvedValue(undefined),
     setZoneActivityManualHold: jest.fn().mockResolvedValue(undefined),
     setHumidityConfig: jest.fn().mockResolvedValue(undefined),
+    isHomeHumidityProfile: jest.fn((activity: string) => activity !== 'away' && activity !== 'vacation'),
+    humidifierChoices: {} as Record<string, any>,
+    getHumidifierChoice: jest.fn(function (this: any, activity: string) {
+      return this.humidifierChoices[activity] || {};
+    }),
+    setHumidifierChoice: jest.fn(function (this: any, activity: string, choice: any) {
+      this.humidifierChoices[activity] = { ...this.humidifierChoices[activity], ...choice };
+    }),
     getVentilatorPresent: jest.fn().mockResolvedValue(true),
     getActivityVentilator: jest.fn().mockResolvedValue(['manual', 'med']),
     getVentilatorSpeedValues: jest.fn().mockResolvedValue(['low100', 'low50', 'high']),
