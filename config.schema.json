@@ -68,6 +68,111 @@
         "default": false,
         "required": true
       },
+      "showVentilatorControl": {
+        "title": "Show Ventilator (Air Exchanger) Control",
+        "type": "boolean",
+        "default": false,
+        "description": "Adds a fan for the ventilator: off, plus 25/50/75/100% = Low (50%), Low, Medium, High. Only appears if the system reports a ventilator."
+      },
+      "ventilatorName": {
+        "title": "Ventilator Name",
+        "type": "string",
+        "placeholder": "Ventilator",
+        "condition": {
+          "functionBody": "return model.showVentilatorControl === true;"
+        }
+      },
+      "ventilatorAuto": {
+        "title": "Automatic ventilation from Airthings CO2",
+        "type": "object",
+        "condition": {
+          "functionBody": "return model.showVentilatorControl === true;"
+        },
+        "properties": {
+          "airthingsClientId": {
+            "title": "Airthings API client ID",
+            "type": "string"
+          },
+          "airthingsClientSecret": {
+            "title": "Airthings API client secret",
+            "type": "string"
+          },
+          "steps": {
+            "title": "CO2 steps (highest reading across sensors)",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "title": "From ppm",
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "level": {
+                  "title": "Speed",
+                  "type": "integer",
+                  "oneOf": [
+                    {
+                      "title": "Off",
+                      "enum": [
+                        0
+                      ]
+                    },
+                    {
+                      "title": "25% (Low 50%)",
+                      "enum": [
+                        25
+                      ]
+                    },
+                    {
+                      "title": "50% (Low)",
+                      "enum": [
+                        50
+                      ]
+                    },
+                    {
+                      "title": "75% (Medium)",
+                      "enum": [
+                        75
+                      ]
+                    },
+                    {
+                      "title": "100% (High)",
+                      "enum": [
+                        100
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "deadband": {
+            "title": "Slow down only this many ppm below a step",
+            "type": "integer",
+            "default": 50,
+            "minimum": 0
+          },
+          "confirmations": {
+            "title": "Readings in a row before slowing down",
+            "type": "integer",
+            "default": 2,
+            "minimum": 1
+          },
+          "maxAgeMinutes": {
+            "title": "Ignore readings older than (minutes)",
+            "type": "integer",
+            "default": 30,
+            "minimum": 5
+          },
+          "intervalMinutes": {
+            "title": "Check every (minutes)",
+            "type": "integer",
+            "default": 5,
+            "minimum": 1
+          }
+        }
+      },
       "systems": {
         "title": "Systems",
         "type": "array",
@@ -123,7 +228,35 @@
           "type": "help",
           "helpvalue": "<h5>Humidity Control</h5><em class='primary-text'>Show humidifier and dehumidifier controls for systems with built-in humidity management. Allows you to view and set humidity targets.</em>"
         },
-        "showHumidifierDehumidifier"
+        "showHumidifierDehumidifier",
+        {
+          "type": "help",
+          "helpvalue": "<h5>Ventilator Control</h5><em class='primary-text'>Show the ventilator (air exchanger, ERV/HRV) as a fan. It changes the comfort profile of the current activity, for heating and cooling. Optional: let Airthings CO2 sensors set the speed (adds an Auto switch; any manual change turns it off). Create an Airthings API client at <a href='https://dashboard.airthings.com/integrations/api-integration'>dashboard.airthings.com</a>.</em>"
+        },
+        "showVentilatorControl",
+        "ventilatorName",
+        {
+          "key": "ventilatorAuto",
+          "type": "fieldset",
+          "expandable": true,
+          "title": "Automatic ventilation from Airthings CO2",
+          "items": [
+            "ventilatorAuto.airthingsClientId",
+            "ventilatorAuto.airthingsClientSecret",
+            {
+              "key": "ventilatorAuto.steps",
+              "type": "array",
+              "items": [
+                "ventilatorAuto.steps[].from",
+                "ventilatorAuto.steps[].level"
+              ]
+            },
+            "ventilatorAuto.deadband",
+            "ventilatorAuto.confirmations",
+            "ventilatorAuto.maxAgeMinutes",
+            "ventilatorAuto.intervalMinutes"
+          ]
+        }
       ]
     },
     {

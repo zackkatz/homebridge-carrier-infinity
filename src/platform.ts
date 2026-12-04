@@ -12,6 +12,8 @@ import { BaseAccessory } from './accessory_base';
 import { ComfortActivityAccessory } from './accessory_comfort_activity';
 import { InfinityGraphQLClient } from './api/graphql_client';
 import { getZoneDisplayName } from './helpers';
+import { VentilatorAccessory } from './accessory_ventilator';
+import { VentilatorAutoAccessory } from './accessory_ventilator_auto';
 
 export class CarrierInfinityHomebridgePlatform implements DynamicPlatformPlugin {
   public readonly Service: typeof Service = this.api.hap.Service;
@@ -93,6 +95,19 @@ export class CarrierInfinityHomebridgePlatform implements DynamicPlatformPlugin 
 
       // Add system+zone based accessories
       const zones = await system.profile.getZones();
+
+      // -> System Accessory: Ventilator (air exchanger), only when one is installed
+      if (this.config['showVentilatorControl'] && zones.length > 0 && await system.config.getVentilatorPresent()) {
+        const baseName = this.config['ventilatorName'] || 'Ventilator';
+        const ventName = systemCount > 1 ? `${systemName} ${baseName}` : baseName;
+        // The ventilator follows the comfort profile of the first zone's activity
+        const context_vent = {...context_system, zone: zones[0]};
+        new VentilatorAccessory(this, {...context_vent, name: ventName});
+        const auto = this.config['ventilatorAuto'];
+        if (auto && auto.airthingsClientId && auto.airthingsClientSecret) {
+          new VentilatorAutoAccessory(this, {...context_vent, name: `${ventName} Auto`}, auto);
+        }
+      }
       for (const zone of zones) {  // 'of' makes sure we go through zone ids, not index
         const context_zone = {...context_system, zone: zone};
         system.log.debug(`Discovered zone ${context_zone.zone}`);

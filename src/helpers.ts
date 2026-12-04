@@ -1,5 +1,5 @@
 import { CharacteristicValue } from 'homebridge';
-import { FAN_MODE } from './api/constants';
+import { FAN_MODE, VENTILATOR_SPEEDS } from './api/constants';
 
 export function convertSystemTemp2CharTemp(temp: number, units: string): CharacteristicValue {
   if (units === 'F') {
@@ -163,4 +163,18 @@ export function getZoneDisplayName(
     return systemName;
   }
   return `${systemName} ${zoneName}`;
+}
+
+/*
+ * Ventilator speed <-> HomeKit RotationSpeed (steps of 25).
+ * 25 = low50, 50 = low100, 75 = med, 100 = high. Unknown speeds read as 50.
+ */
+export function convertSystemVentSpeed2CharPercent(speed: string): number {
+  const i = VENTILATOR_SPEEDS.indexOf(speed);
+  return i === -1 ? 50 : (i + 1) * 25;
+}
+
+export function convertCharPercent2SystemVentSpeed(percent: number): string {
+  const i = Math.min(VENTILATOR_SPEEDS.length, Math.max(1, Math.round(Number(percent) / 25))) - 1;
+  return VENTILATOR_SPEEDS[i];
 }

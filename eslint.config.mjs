@@ -30,6 +30,12 @@ export default tseslint.config(
           'strings': false,
           'skipWords': [
             'accessors',
+            'airthings',
+            'mkdtemp',
+            'tmpdir',
+            'exchanger',
+            'fs',
+            'unref',
             'activityType',
             'axios',
             'blwrpm',

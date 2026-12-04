@@ -52,6 +52,9 @@ export function mockSystemModel(serialNumber = 'ABC123DEF456') {
     setZoneActivityHold: jest.fn().mockResolvedValue(undefined),
     setZoneActivityManualHold: jest.fn().mockResolvedValue(undefined),
     setHumidityConfig: jest.fn().mockResolvedValue(undefined),
+    getVentilatorPresent: jest.fn().mockResolvedValue(true),
+    getActivityVentilator: jest.fn().mockResolvedValue(['manual', 'med']),
+    setActivityVentilator: jest.fn().mockResolvedValue(undefined),
   };
 
   const profile = {

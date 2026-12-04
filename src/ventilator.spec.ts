@@ -1,0 +1,235 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import fs from 'fs';
+import { tmpdir } from 'os';
+import path from 'path';
+import { mockService, MockCharacteristic, MockService, MockHapStatusError, mockAPI } from './__mocks__/homebridge';
+import { mockSystemModel } from './__mocks__/system_model';
+import { VentilatorService, VENTILATOR_MANUAL_EVENT } from './characteristics_ventilator';
+import { VentilatorAutoController, autoLevelFor, DEFAULT_AUTO_STEPS } from './ventilator_auto';
+import { convertCharPercent2SystemVentSpeed, convertSystemVentSpeed2CharPercent } from './helpers';
+import { VentilatorAutoAccessory } from './accessory_ventilator_auto';
+import { AirthingsClient } from './api/airthings';
+
+jest.mock('./helper_logging', () => ({
+  PrefixLogger: jest.fn().mockImplementation(() => ({
+    info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn(), log: jest.fn(), success: jest.fn(),
+  })),
+}));
+
+const context = { serialNumber: 'ABC123DEF456', name: 'Ventilator', zone: '1', holdBehavior: 'forever', holdArgument: '' };
+
+function wrapPlatform(system: any) {
+  return {
+    api: { hap: { Service: MockService, Characteristic: MockCharacteristic, HapStatusError: MockHapStatusError, HAPStatus: {} } },
+    systems: { ABC123DEF456: system },
+  };
+}
+
+async function flushAsync() {
+  for (let i = 0; i < 5; i++) {
+    await new Promise(resolve => process.nextTick(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}
+
+async function readValue(service: any, charConst: any) {
+  const char = service.getCharacteristic(charConst);
+  char.onGet.mock.calls[0][0]();
+  await flushAsync();
+  const calls = char.updateValue.mock.calls;
+  return calls[calls.length - 1][0];
+}
+
+const setter = (service: any, charConst: any) => service.getCharacteristic(charConst).onSet.mock.calls[0][0];
+
+describe('ventilator speed conversion', () => {
+  test.each([['low50', 25], ['low100', 50], ['med', 75], ['high', 100], ['weird', 50]])('%s -> %i%%', (speed, pct) => {
+    expect(convertSystemVentSpeed2CharPercent(speed as string)).toBe(pct);
+  });
+  test.each([[1, 'low50'], [25, 'low50'], [30, 'low50'], [40, 'low100'], [50, 'low100'], [70, 'med'], [90, 'high'], [100, 'high']])(
+    '%i%% -> %s', (pct, speed) => {
+      expect(convertCharPercent2SystemVentSpeed(pct as number)).toBe(speed);
+    });
+});
+
+describe('VentilatorService', () => {
+  let system: ReturnType<typeof mockSystemModel>;
+  let service: any;
+
+  beforeEach(() => {
+    system = mockSystemModel();
+    service = mockService();
+    new VentilatorService(wrapPlatform(system) as any, context).wrap(service);
+  });
+
+  test('shows the profile speed when on', async () => {
+    system.config.getActivityVentilator.mockResolvedValue(['manual', 'med']);
+    expect(await readValue(service, MockCharacteristic.Active)).toBe(1);
+    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(75);
+  });
+
+  test('shows off and 0% when the profile is off', async () => {
+    system.config.getActivityVentilator.mockResolvedValue(['off', 'high']);
+    expect(await readValue(service, MockCharacteristic.Active)).toBe(0);
+    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(0);
+  });
+
+  test('uses the current activity profile', async () => {
+    system.config.getZoneActivity.mockResolvedValue('away');
+    await readValue(service, MockCharacteristic.Active);
+    expect(system.config.getActivityVentilator).toHaveBeenCalledWith('away');
+  });
+
+  test('setting a speed turns it on at that speed and announces a manual change', async () => {
+    const manual = jest.fn();
+    system.events.on(VENTILATOR_MANUAL_EVENT, manual);
+    await setter(service, MockCharacteristic.RotationSpeed)(100);
+    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'high');
+    expect(manual).toHaveBeenCalled();
+  });
+
+  test('0% turns it off', async () => {
+    await setter(service, MockCharacteristic.RotationSpeed)(0);
+    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', false, null);
+  });
+
+  test('Active off/on keeps the speed', async () => {
+    await setter(service, MockCharacteristic.Active)(0);
+    expect(system.config.setActivityVentilator).toHaveBeenLastCalledWith('home', false, null);
+    await setter(service, MockCharacteristic.Active)(1);
+    expect(system.config.setActivityVentilator).toHaveBeenLastCalledWith('home', true, null);
+  });
+});
+
+describe('VentilatorAutoController', () => {
+  test('maps CO2 to the configured steps', () => {
+    expect(autoLevelFor(350, DEFAULT_AUTO_STEPS)).toBe(0);
+    expect(autoLevelFor(400, DEFAULT_AUTO_STEPS)).toBe(25);
+    expect(autoLevelFor(615, DEFAULT_AUTO_STEPS)).toBe(50);
+    expect(autoLevelFor(750, DEFAULT_AUTO_STEPS)).toBe(75);
+    expect(autoLevelFor(1400, DEFAULT_AUTO_STEPS)).toBe(100);
+  });
+
+  test('steps up at once and down only after two low readings past the deadband', () => {
+    const c = new VentilatorAutoController();
+    expect(c.decide(950, 25)).toBe(100);
+    expect(c.decide(615, 75)).toBe(75);
+    expect(c.decide(615, 75)).toBe(50);
+    expect(c.decide(580, 50)).toBe(50); // inside the 50 ppm band below 600
+    expect(c.decide(540, 50)).toBe(50);
+    expect(c.decide(560, 50)).toBe(50); // back in the band resets the count
+    expect(c.decide(540, 50)).toBe(50);
+    expect(c.decide(530, 50)).toBe(25);
+  });
+
+  test('falls back to the default steps when given none', () => {
+    expect(new VentilatorAutoController([]).decide(615, 50)).toBe(50);
+  });
+});
+
+describe('AirthingsClient', () => {
+  function fakeHttp(devices: any[], samples: Record<string, any>) {
+    return {
+      post: jest.fn().mockResolvedValue({ data: { access_token: 'tok', expires_in: 3600 } }),
+      get: jest.fn((url: string) => {
+        if (url.endsWith('/devices')) {
+          return Promise.resolve({ data: { devices } });
+        }
+        const id = url.split('/devices/')[1].split('/')[0];
+        return samples[id] instanceof Error ? Promise.reject(samples[id]) : Promise.resolve({ data: { data: samples[id] } });
+      }),
+    };
+  }
+
+  test('returns fresh CO2 readings only from CO2 sensors', async () => {
+    const now = Date.now() / 1000;
+    const http = fakeHttp(
+      [
+        { id: 1, sensors: ['co2', 'temp'], segment: { name: 'Office' } },
+        { id: 2, sensors: ['temp'], segment: { name: 'Basement' } },
+        { id: 3, sensors: ['co2'], segment: { name: 'Bedroom' } },
+        { id: 4, sensors: ['co2'], segment: { name: 'Old' } },
+        { id: 5, sensors: ['co2'], segment: { name: 'Broken' } },
+      ],
+      { 1: { co2: 615, time: now - 60 }, 3: { co2: 493, time: now - 120 }, 4: { co2: 900, time: now - 3600 }, 5: new Error('500') },
+    );
+    const client = new AirthingsClient('id', 'secret', 30, http as any);
+    const readings = await client.readings();
+    expect(readings.map(r => [r.name, r.co2])).toEqual([['Office', 615], ['Bedroom', 493]]);
+    expect(http.post).toHaveBeenCalledTimes(1);
+    expect(http.post.mock.calls[0][1]).toContain('grant_type=client_credentials');
+  });
+});
+
+describe('VentilatorAutoAccessory', () => {
+  let dir: string;
+  let system: ReturnType<typeof mockSystemModel>;
+  let platform: any;
+  let readings: jest.Mock;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    dir = fs.mkdtempSync(path.join(tmpdir(), 'vent-auto-'));
+    system = mockSystemModel();
+    const api = mockAPI();
+    api.user = { storagePath: () => dir };
+    platform = {
+      api, Service: MockService, Characteristic: MockCharacteristic,
+      systems: { ABC123DEF456: system }, restored_accessories: {}, accessories: {},
+    };
+    readings = jest.fn().mockResolvedValue([{ name: 'Office', co2: 950, ageMinutes: 1 }]);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const make = () => new VentilatorAutoAccessory(
+    platform, { ...context, name: 'Ventilator Auto' },
+    { airthingsClientId: 'x', airthingsClientSecret: 'y' },
+    { readings } as any,
+  );
+
+  test('is on by default and speeds up from the highest CO2', async () => {
+    system.config.getActivityVentilator.mockResolvedValue(['manual', 'low100']);
+    const auto = make();
+    await auto.tick();
+    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'high');
+  });
+
+  test('leaves the speed alone when it already matches', async () => {
+    readings.mockResolvedValue([{ name: 'Office', co2: 615, ageMinutes: 1 }]);
+    system.config.getActivityVentilator.mockResolvedValue(['manual', 'low100']);
+    await make().tick();
+    expect(system.config.setActivityVentilator).not.toHaveBeenCalled();
+  });
+
+  test('does nothing without fresh readings', async () => {
+    readings.mockResolvedValue([]);
+    await make().tick();
+    expect(system.config.setActivityVentilator).not.toHaveBeenCalled();
+  });
+
+  test('a manual change turns Auto off and the state survives a restart', async () => {
+    make();
+    system.events.emit(VENTILATOR_MANUAL_EVENT);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'carrier-infinity-ventilator-auto-ABC123DEF456.json'), 'utf8')).on).toBe(false);
+    system.events.removeAllListeners();
+    const again = make();
+    await again.tick();
+    expect(readings).not.toHaveBeenCalled();
+  });
+
+  test('a speed changed elsewhere after the grace period turns Auto off', async () => {
+    readings.mockResolvedValue([{ name: 'Office', co2: 615, ageMinutes: 1 }]);
+    system.config.getActivityVentilator.mockResolvedValue(['manual', 'low100']);
+    const auto = make();
+    await auto.tick(); // records 50% as Auto's level
+    system.config.getActivityVentilator.mockResolvedValue(['manual', 'high']);
+    jest.setSystemTime(Date.now() + 5 * 60 * 1000);
+    await auto.tick();
+    expect(system.config.setActivityVentilator).not.toHaveBeenCalled();
+    expect(fs.readFileSync(path.join(dir, 'carrier-infinity-ventilator-auto-ABC123DEF456.json'), 'utf8')).toContain('false');
+  });
+});
