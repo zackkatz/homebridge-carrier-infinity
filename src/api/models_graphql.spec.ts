@@ -985,6 +985,38 @@ describe('SystemConfigModelGraphQL mutations', () => {
       expect((model.config as any).sent).toHaveLength(0);
     });
 
+    test('a field Bryant sets itself does not keep an old change alive', async () => {
+      // Bryant sets `humid` to off when the humidifier is turned off, and back
+      // to manual when it is turned on (seen on a live system).
+      const client = mockGraphQLClient();
+      let humidifier = 'on';
+      client.query.mockImplementation(async () => {
+        const r = mockGetInfinitySystemsResponse();
+        const home = (r.infinitySystems[0].config as any).humidityHome;
+        home.humidifier = humidifier;
+        home.humid = humidifier === 'off' ? 'off' : 'manual';
+        return r;
+      });
+      client.mutate.mockImplementation(async (_q: string, v: any) => {
+        humidifier = v.input.humidityHome?.humidifier ?? humidifier;
+        return { updateInfinityConfig: { etag: 'new' } };
+      });
+      const model = new SystemModelGraphQL(client, 'ABC123DEF456');
+      await model.config.getActivityHumidifierState(ACTIVITY.HOME);
+
+      await model.config.setHumidityConfig(ACTIVITY.HOME, 'off', 'on');
+      await jest.advanceTimersByTimeAsync(8000);
+      expect(await model.config.getActivityHumidifierState(ACTIVITY.HOME)).toBe('off');
+
+      await model.config.setHumidityConfig(ACTIVITY.HOME, 'on', 'on');
+      await jest.advanceTimersByTimeAsync(8000);
+      expect(humidifier).toBe('on');
+      expect(await model.config.getActivityHumidifierState(ACTIVITY.HOME)).toBe('on');
+      await (model.config as any).unified.forceFreshFetch();
+      expect(await model.config.getActivityHumidifierState(ACTIVITY.HOME)).toBe('on');
+      expect((model.config as any).sent).toHaveLength(0);
+    });
+
     test('a change Bryant never takes stops being shown after 90 s', async () => {
       const { model } = setup();
       await model.config.getActivityHumidifierState(ACTIVITY.HOME);

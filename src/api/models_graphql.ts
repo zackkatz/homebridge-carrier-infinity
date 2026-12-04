@@ -758,7 +758,11 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
     unified.configOverlay = system => this.overlay(system.config, system.status);
   }
 
+  // Bryant's own data from the last fetch, before the overlay.
+  private rawConfig?: InfinitySystemConfig;
+
   private overlay(config: InfinitySystemConfig, status: InfinitySystemStatus): void {
+    this.rawConfig = JSON.parse(JSON.stringify(config));
     const now = Date.now();
     this.sent = this.sent.filter(s => {
       if (this.verifyMutationLanded(s.input, config)) {
@@ -768,7 +772,7 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
       return s.expires > now;
     });
     for (const s of this.sent) {
-      this.applyMutationToLocalConfig(s.input, config);
+      this.mergeIntoConfig(s.input, config);
     }
     this.applyMutations(this.mutations, config, status);
   }
@@ -840,6 +844,7 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
         // Fetch fresh config to ensure we don't overwrite other data
         await this.unified.forceFreshFetch();
         const localConfig = JSON.parse(JSON.stringify(this.unified.getConfig()));
+        const rawConfig = JSON.parse(JSON.stringify(this.rawConfig ?? localConfig));
         const status = this.unified.getStatus();
 
         const executedInputs: (InfinityConfigInput | InfinityZoneActivityInput | InfinityZoneConfigInput)[] = [];
@@ -847,10 +852,15 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
           const mutation = this.mutations.shift();
           if (mutation) {
             const input = mutation(localConfig, status);
+            // Only the fields this change alters are kept and checked: Bryant
+            // sets some fields itself (turning the humidifier off also sets
+            // `humid` to off), so the rest of a copied profile may never match.
+            const changed = this.changedFields(input, rawConfig);
             await this.executeMutation(input);
             this.applyMutationToLocalConfig(input, localConfig);
-            this.sent.push({ input, expires: Date.now() + SystemConfigModelGraphQL.SENT_OVERLAY_MS });
-            executedInputs.push(input);
+            this.applyMutationToLocalConfig(input, rawConfig);
+            this.rememberSent(changed);
+            executedInputs.push(changed);
           }
         }
 
@@ -921,6 +931,96 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
   }
 
   private static readonly MUTATION_META_KEYS = new Set(['serial', 'zoneId', 'activityType']);
+
+  /** The meta keys plus only the fields (and sub-fields) whose value changes. */
+  private changedFields(input: MutationInput, config: InfinitySystemConfig): MutationInput {
+    const target = this.resolveMutationTarget(input, config) || {};
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(input)) {
+      if (SystemConfigModelGraphQL.MUTATION_META_KEYS.has(key)) {
+        out[key] = value;
+      } else if (value === undefined) {
+        continue;
+      } else if (typeof value === 'object' && value !== null) {
+        const current = (target[key] || {}) as Record<string, unknown>;
+        const sub: Record<string, unknown> = {};
+        for (const [subKey, subValue] of Object.entries(value as Record<string, unknown>)) {
+          if (subValue !== undefined && !this.valuesMatch(subValue, current[subKey])) {
+            sub[subKey] = subValue;
+          }
+        }
+        if (Object.keys(sub).length > 0) {
+          out[key] = sub;
+        }
+      } else if (!this.valuesMatch(value, target[key])) {
+        out[key] = value;
+      }
+    }
+    return out as unknown as MutationInput;
+  }
+
+  private static changedKeys(input: MutationInput): string[] {
+    const keys: string[] = [];
+    for (const [key, value] of Object.entries(input)) {
+      if (SystemConfigModelGraphQL.MUTATION_META_KEYS.has(key)) continue;
+      if (typeof value === 'object' && value !== null) {
+        keys.push(...Object.keys(value).map(sub => `${key}.${sub}`));
+      } else {
+        keys.push(key);
+      }
+    }
+    return keys;
+  }
+
+  private static targetKey(input: MutationInput): string {
+    const i = input as Partial<InfinityZoneActivityInput>;
+    return `${i.zoneId ?? ''}|${i.activityType ?? ''}`;
+  }
+
+  /** Track a sent change; a newer change to the same field replaces an older one. */
+  private rememberSent(changed: MutationInput): void {
+    const keys = SystemConfigModelGraphQL.changedKeys(changed);
+    if (keys.length === 0) {
+      this.landed.add(changed);
+      return;
+    }
+    const target = SystemConfigModelGraphQL.targetKey(changed);
+    for (const s of this.sent) {
+      if (SystemConfigModelGraphQL.targetKey(s.input) !== target) continue;
+      const older = s.input as unknown as Record<string, unknown>;
+      for (const key of keys) {
+        const [top, sub] = key.split('.');
+        if (sub === undefined) {
+          delete older[top];
+        } else if (older[top] && typeof older[top] === 'object') {
+          delete (older[top] as Record<string, unknown>)[sub];
+          if (Object.keys(older[top] as object).length === 0) delete older[top];
+        }
+      }
+    }
+    this.sent = this.sent.filter(s => {
+      const live = SystemConfigModelGraphQL.changedKeys(s.input).length > 0;
+      if (!live) {
+        this.landed.add(s.input); // replaced by a newer change
+      }
+      return live;
+    });
+    this.sent.push({ input: changed, expires: Date.now() + SystemConfigModelGraphQL.SENT_OVERLAY_MS });
+  }
+
+  /** Like applyMutationToLocalConfig, but merges sub-fields instead of replacing objects. */
+  private mergeIntoConfig(input: MutationInput, config: InfinitySystemConfig): void {
+    const target = this.resolveMutationTarget(input, config);
+    if (!target) return;
+    for (const [key, value] of Object.entries(input)) {
+      if (SystemConfigModelGraphQL.MUTATION_META_KEYS.has(key) || value === undefined) continue;
+      if (typeof value === 'object' && value !== null) {
+        target[key] = { ...((target[key] || {}) as object), ...value };
+      } else {
+        target[key] = value;
+      }
+    }
+  }
 
   /**
    * Resolve the target object in config that a mutation input applies to.
