@@ -123,6 +123,8 @@ describe('OutdoorTemperatureAccessory', () => {
       const service = cached.getService(MockService.TemperatureSensor);
       expect(service.setCharacteristic).toHaveBeenCalledWith(MockCharacteristic.ConfiguredName, 'Condenser Sensor');
       expect(platform.api.updatePlatformAccessories).toHaveBeenLastCalledWith([cached]);
+      const info = cached.getService(MockService.AccessoryInformation);
+      expect(info.setCharacteristic).toHaveBeenCalledWith(MockCharacteristic.Name, 'Condenser Sensor');
     });
 
     test('stores itself in platform.accessories', () => {

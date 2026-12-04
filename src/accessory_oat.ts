@@ -38,13 +38,14 @@ export class OutdoorTemperatureAccessory extends BaseAccessory {
     ).wrap(service);
     this.applyName(service, context.name);
 
+    const info = this.accessory.getService(this.platform.Service.AccessoryInformation) ||
+      this.accessory.addService(this.platform.Service.AccessoryInformation);
     new AccessoryInformation(
       this.platform,
       this.accessory.context,
-    ).wrap(
-      this.accessory.getService(this.platform.Service.AccessoryInformation) ||
-      this.accessory.addService(this.platform.Service.AccessoryInformation),
-    );
+    ).wrap(info);
+    // Homebridge sets this only when the accessory is first created
+    info.setCharacteristic(this.platform.Characteristic.Name, context.name);
 
   }
 
