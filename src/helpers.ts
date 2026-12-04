@@ -1,5 +1,5 @@
 import { CharacteristicValue } from 'homebridge';
-import { FAN_MODE, VENTILATOR_SPEEDS } from './api/constants';
+import { AWAY_DEHUMIDIFY_CODES, FAN_MODE, VENTILATOR_AUTO_SPEEDS, VENTILATOR_SPEEDS } from './api/constants';
 
 export function convertSystemTemp2CharTemp(temp: number, units: string): CharacteristicValue {
   if (units === 'F') {
@@ -166,15 +166,41 @@ export function getZoneDisplayName(
 }
 
 /*
- * Ventilator speed <-> HomeKit RotationSpeed (steps of 25).
- * 25 = low50, 50 = low100, 75 = med, 100 = high. Unknown speeds read as 50.
+ * Ventilator speed <-> HomeKit RotationSpeed level (0-6, step 1):
+ * 1-6 = low25, low50, low75, low100, med, high (manual mode). Auto-mode
+ * maximum speeds read as low = 4, med = 5, high = 6. 0 means off.
  */
-export function convertSystemVentSpeed2CharPercent(speed: string): number {
-  const i = VENTILATOR_SPEEDS.indexOf(speed);
-  return i === -1 ? 50 : (i + 1) * 25;
+export function convertSystemVentSpeed2CharLevel(speed: string): number {
+  const manual = VENTILATOR_SPEEDS.indexOf(speed);
+  if (manual !== -1) {
+    return manual + 1;
+  }
+  const auto = VENTILATOR_AUTO_SPEEDS.indexOf(speed);
+  return auto === -1 ? 4 : auto + 4;
 }
 
-export function convertCharPercent2SystemVentSpeed(percent: number): string {
-  const i = Math.min(VENTILATOR_SPEEDS.length, Math.max(1, Math.round(Number(percent) / 25))) - 1;
+export function convertCharLevel2SystemVentSpeed(level: number): string {
+  const i = Math.min(VENTILATOR_SPEEDS.length, Math.max(1, Math.round(Number(level)))) - 1;
   return VENTILATOR_SPEEDS[i];
+}
+
+/*
+ * Away/Vacation cooling humidity (dehumidify target): 12/13/14 = 55/60/65%,
+ * 15 = none. Home uses convertSystemDehum2CharDehum (1-7 = 46-58%).
+ */
+export function convertAwayDehum2CharDehum(rclg: number): number | null {
+  return AWAY_DEHUMIDIFY_CODES[Number(rclg)] ?? null;
+}
+
+export function convertCharDehum2AwayDehum(percent: number): number {
+  let best = 13;
+  let bestDiff = Infinity;
+  for (const code of [12, 13, 14]) {
+    const diff = Math.abs(AWAY_DEHUMIDIFY_CODES[code] - Number(percent));
+    if (diff < bestDiff) {
+      best = code;
+      bestDiff = diff;
+    }
+  }
+  return best;
 }

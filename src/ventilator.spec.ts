@@ -5,8 +5,8 @@ import path from 'path';
 import { mockService, MockCharacteristic, MockService, MockHapStatusError, mockAPI } from './__mocks__/homebridge';
 import { mockSystemModel } from './__mocks__/system_model';
 import { VentilatorService, VENTILATOR_MANUAL_EVENT } from './characteristics_ventilator';
-import { VentilatorAutoController, autoLevelFor, DEFAULT_AUTO_STEPS } from './ventilator_auto';
-import { convertCharPercent2SystemVentSpeed, convertSystemVentSpeed2CharPercent } from './helpers';
+import { VentilatorAutoController, autoLevelFor, autoStepsFromConfig, DEFAULT_AUTO_STEPS } from './ventilator_auto';
+import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel } from './helpers';
 import { VentilatorAutoAccessory } from './accessory_ventilator_auto';
 import { AirthingsClient } from './api/airthings';
 
@@ -43,12 +43,15 @@ async function readValue(service: any, charConst: any) {
 const setter = (service: any, charConst: any) => service.getCharacteristic(charConst).onSet.mock.calls[0][0];
 
 describe('ventilator speed conversion', () => {
-  test.each([['low50', 25], ['low100', 50], ['med', 75], ['high', 100], ['weird', 50]])('%s -> %i%%', (speed, pct) => {
-    expect(convertSystemVentSpeed2CharPercent(speed as string)).toBe(pct);
+  test.each([
+    ['low25', 1], ['low50', 2], ['low75', 3], ['low100', 4], ['med', 5], ['high', 6],
+    ['low', 4], ['weird', 4],
+  ])('%s -> level %i', (speed, level) => {
+    expect(convertSystemVentSpeed2CharLevel(speed as string)).toBe(level);
   });
-  test.each([[1, 'low50'], [25, 'low50'], [30, 'low50'], [40, 'low100'], [50, 'low100'], [70, 'med'], [90, 'high'], [100, 'high']])(
-    '%i%% -> %s', (pct, speed) => {
-      expect(convertCharPercent2SystemVentSpeed(pct as number)).toBe(speed);
+  test.each([[1, 'low25'], [2, 'low50'], [3, 'low75'], [4, 'low100'], [5, 'med'], [6, 'high'], [9, 'high'], [0.4, 'low25']])(
+    'level %d -> %s', (level, speed) => {
+      expect(convertCharLevel2SystemVentSpeed(level as number)).toBe(speed);
     });
 });
 
@@ -65,7 +68,7 @@ describe('VentilatorService', () => {
   test('shows the profile speed when on', async () => {
     system.config.getActivityVentilator.mockResolvedValue(['manual', 'med']);
     expect(await readValue(service, MockCharacteristic.Active)).toBe(1);
-    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(75);
+    expect(await readValue(service, MockCharacteristic.RotationSpeed)).toBe(5);
   });
 
   test('shows off and 0% when the profile is off', async () => {
@@ -83,7 +86,7 @@ describe('VentilatorService', () => {
   test('setting a speed turns it on at that speed and announces a manual change', async () => {
     const manual = jest.fn();
     system.events.on(VENTILATOR_MANUAL_EVENT, manual);
-    await setter(service, MockCharacteristic.RotationSpeed)(100);
+    await setter(service, MockCharacteristic.RotationSpeed)(6);
     expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'high');
     expect(manual).toHaveBeenCalled();
   });
@@ -102,28 +105,34 @@ describe('VentilatorService', () => {
 });
 
 describe('VentilatorAutoController', () => {
-  test('maps CO2 to the configured steps', () => {
+  test('maps CO2 to the default steps (off, low50, low100, med, high)', () => {
     expect(autoLevelFor(350, DEFAULT_AUTO_STEPS)).toBe(0);
-    expect(autoLevelFor(400, DEFAULT_AUTO_STEPS)).toBe(25);
-    expect(autoLevelFor(615, DEFAULT_AUTO_STEPS)).toBe(50);
-    expect(autoLevelFor(750, DEFAULT_AUTO_STEPS)).toBe(75);
-    expect(autoLevelFor(1400, DEFAULT_AUTO_STEPS)).toBe(100);
+    expect(autoLevelFor(400, DEFAULT_AUTO_STEPS)).toBe(2);
+    expect(autoLevelFor(615, DEFAULT_AUTO_STEPS)).toBe(4);
+    expect(autoLevelFor(750, DEFAULT_AUTO_STEPS)).toBe(5);
+    expect(autoLevelFor(1400, DEFAULT_AUTO_STEPS)).toBe(6);
   });
 
   test('steps up at once and down only after two low readings past the deadband', () => {
     const c = new VentilatorAutoController();
-    expect(c.decide(950, 25)).toBe(100);
-    expect(c.decide(615, 75)).toBe(75);
-    expect(c.decide(615, 75)).toBe(50);
-    expect(c.decide(580, 50)).toBe(50); // inside the 50 ppm band below 600
-    expect(c.decide(540, 50)).toBe(50);
-    expect(c.decide(560, 50)).toBe(50); // back in the band resets the count
-    expect(c.decide(540, 50)).toBe(50);
-    expect(c.decide(530, 50)).toBe(25);
+    expect(c.decide(950, 2)).toBe(6);
+    expect(c.decide(615, 5)).toBe(5);
+    expect(c.decide(615, 5)).toBe(4);
+    expect(c.decide(580, 4)).toBe(4); // inside the 50 ppm band below 600
+    expect(c.decide(540, 4)).toBe(4);
+    expect(c.decide(560, 4)).toBe(4); // back in the band resets the count
+    expect(c.decide(540, 4)).toBe(4);
+    expect(c.decide(530, 4)).toBe(2);
   });
 
   test('falls back to the default steps when given none', () => {
-    expect(new VentilatorAutoController([]).decide(615, 50)).toBe(50);
+    expect(new VentilatorAutoController([]).decide(615, 4)).toBe(4);
+  });
+
+  test('reads config steps by speed name', () => {
+    expect(autoStepsFromConfig([
+      { from: 0, speed: 'off' }, { from: 400, speed: 'low25' }, { from: 900, speed: 'high' }, { from: 1000, speed: 'turbo' },
+    ])).toEqual([{ from: 0, level: 0 }, { from: 400, level: 1 }, { from: 900, level: 6 }]);
   });
 });
 

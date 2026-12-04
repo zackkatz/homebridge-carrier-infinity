@@ -15,8 +15,8 @@
 > - Fahrenheit/Celsius detection from the system status (upstream PR #644, fixes #645).
 > - Token refresh through Carrier's `fetchAccessToken` mutation instead of Okta, so it no longer falls back to a full password login every 30 minutes (#641). Refresh errors log only the message (upstream PR #643).
 > - Temperature limits converted from °F for Celsius systems (upstream PR #640, fixes #639 and #633).
-> - Dehumidifier state honors `rclgovercool` when `humid` is off.
-> - **Ventilator (air exchanger) control** (`showVentilatorControl`): a fan with off and four speeds, shown only when the system has a ventilator.
+> - Humidity fixed to the owner's manual: Away/Vacation cooling humidity codes (55/60/65%/None), Home always dehumidifies, and HomeKit no longer writes `humid` or over-cool.
+> - **Ventilator (air exchanger) control** (`showVentilatorControl`): a fan with off and the six manual fresh-air speeds, shown only when the system has a ventilator.
 > - **Automatic ventilation from Airthings CO2** (`ventilatorAuto`): an Auto switch that sets the ventilator speed from the highest Airthings CO2 reading.
 > - axios 1.22.
 >
@@ -49,16 +49,19 @@ This is a standalone plugin for Homebridge that talks directly to the Infinity/E
 
 ## Ventilator (air exchanger)
 
-Set `showVentilatorControl` to `true` to add a fan for the ventilator. It appears only if the system reports one (`cfgvent` on).
+Set `showVentilatorControl` to `true` to add a fan for the ventilator (ERV/HRV). It appears only if the system reports one (`cfgvent` on). The speed slider has the six MANUAL fresh-air settings from the Evolution Connex / Infinity owner's manual:
 
-| Home app | Carrier/Bryant speed |
-|---|---|
-| 25% | Low (50% of the time), `low50` |
-| 50% | Low, `low100` |
-| 75% | Medium, `med` |
-| 100% | High, `high` |
+| Slider | Setting | Meaning |
+|---|---|---|
+| 0 | Off | |
+| 1 | Low 25%, `low25` | low speed 15 minutes of each hour |
+| 2 | Low 50%, `low50` | low speed 30 minutes of each hour |
+| 3 | Low 75%, `low75` | low speed 45 minutes of each hour |
+| 4 | Low 100%, `low100` | low speed all the time |
+| 5 | Medium, `med` | |
+| 6 | High, `high` | |
 
-Changes apply to the comfort profile of the current activity (Home for home/wake/sleep/manual, Away, or Vacation), for both heating and cooling, and take 1–2 minutes to reach the system. `ventilatorName` renames the fan (default "Ventilator").
+Changes apply to the comfort profile of the current activity (Home for home/wake/sleep/manual, Away, or Vacation), for both heating and cooling, and take 1–2 minutes to reach the system. A profile in AUTO fresh-air mode shows its maximum speed (Low = 4, Medium = 5, High = 6); choosing a speed switches it to MANUAL. `ventilatorName` renames the fan (default "Ventilator").
 
 ### Automatic ventilation from Airthings CO2
 
@@ -69,13 +72,20 @@ Add `ventilatorAuto` with an Airthings API client (client credentials, scope `re
   "airthingsClientId": "...",
   "airthingsClientSecret": "...",
   "steps": [
-    { "from": 0, "level": 0 },
-    { "from": 400, "level": 25 },
-    { "from": 600, "level": 50 },
-    { "from": 750, "level": 75 },
-    { "from": 900, "level": 100 }
+    { "from": 0, "speed": "off" },
+    { "from": 400, "speed": "low50" },
+    { "from": 600, "speed": "low100" },
+    { "from": 750, "speed": "med" },
+    { "from": 900, "speed": "high" }
   ]
 }
 ```
 
-Every 5 minutes (`intervalMinutes`) it reads CO2 from every Airthings sensor and sets the speed from the highest reading (`level` 0 = off). It speeds up at once and slows down only after `confirmations` (2) readings in a row at least `deadband` (50) ppm below the current step. Readings older than `maxAgeMinutes` (30) are ignored. Any manual ventilator change, in HomeKit or the Carrier/Bryant app, turns Auto off.
+Every 5 minutes (`intervalMinutes`) it reads CO2 from every Airthings sensor and sets the speed from the highest reading. It speeds up at once and slows down only after `confirmations` (2) readings in a row at least `deadband` (50) ppm below the current step. Readings older than `maxAgeMinutes` (30) are ignored. Any manual ventilator change, in HomeKit or the Carrier/Bryant app, turns Auto off. High fresh-air rates dry the house in cold weather; pair Auto with a humidifier or keep the winter steps lower.
+
+## Humidity (corrected to the owner's manual)
+
+With `showHumidifierDehumidifier`:
+- **Humidifier**: on/off and target (5–45%) per comfort profile (`humidifier`, `rhtg`).
+- **Dehumidify target**: Home is 46–58% in 2% steps; Away and Vacation are 55, 60 or 65%, or None (codes 12/13/14/15). The Home profile always dehumidifies when cooling; turning the dehumidifier off applies to Away and Vacation only (sets None).
+- Over-cool and the `humid` setting are left unchanged by HomeKit.

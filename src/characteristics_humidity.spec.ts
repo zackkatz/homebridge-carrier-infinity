@@ -468,158 +468,24 @@ describe('HumidifierService', () => {
   });
 
   describe('TargetDehumidifyPoint', () => {
-    describe('get', () => {
-      test('returns value already on a 2% step unchanged', async () => {
-        system.config.getActivityDehumidifierTarget.mockResolvedValue(52);
-        const service = wrapHumidifierService(platform, context);
-        const value = await getAsyncValue(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        expect(value).toBe(52);
-      });
-
-      test('rounds 53 up to 54 (nearest 2% step)', async () => {
-        system.config.getActivityDehumidifierTarget.mockResolvedValue(53);
-        const service = wrapHumidifierService(platform, context);
-        const value = await getAsyncValue(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        expect(value).toBe(54);
-      });
-
-      test('rounds 51 up to 52 (nearest 2% step)', async () => {
-        system.config.getActivityDehumidifierTarget.mockResolvedValue(51);
-        const service = wrapHumidifierService(platform, context);
-        const value = await getAsyncValue(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        expect(value).toBe(52);
-      });
-
-      test('rounds 47 up to 48 (nearest 2% step)', async () => {
-        system.config.getActivityDehumidifierTarget.mockResolvedValue(47);
-        const service = wrapHumidifierService(platform, context);
-        const value = await getAsyncValue(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        expect(value).toBe(48);
-      });
-
-      test('clamps value below 46 to minimum (46)', async () => {
-        system.config.getActivityDehumidifierTarget.mockResolvedValue(40);
-        const service = wrapHumidifierService(platform, context);
-        const value = await getAsyncValue(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        expect(value).toBe(46);
-      });
-
-      test('clamps value above 58 to maximum (58)', async () => {
-        system.config.getActivityDehumidifierTarget.mockResolvedValue(65);
-        const service = wrapHumidifierService(platform, context);
-        const value = await getAsyncValue(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        expect(value).toBe(58);
-      });
-
-      test('returns 46 for minimum boundary value', async () => {
-        system.config.getActivityDehumidifierTarget.mockResolvedValue(46);
-        const service = wrapHumidifierService(platform, context);
-        const value = await getAsyncValue(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        expect(value).toBe(46);
-      });
-
-      test('returns 58 for maximum boundary value', async () => {
-        system.config.getActivityDehumidifierTarget.mockResolvedValue(58);
-        const service = wrapHumidifierService(platform, context);
-        const value = await getAsyncValue(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        expect(value).toBe(58);
-      });
+    test('reports the profile target from the model', async () => {
+      system.config.getActivityDehumidifierTarget.mockResolvedValue(60);
+      const service = wrapHumidifierService(platform, context);
+      expect(await getAsyncValue(service, MockCharacteristic.RelativeHumidityDehumidifierThreshold)).toBe(60);
     });
 
-    describe('set', () => {
-      test('rounds to 2% steps and calls setHumidityConfig', async () => {
-        const service = wrapHumidifierService(platform, context);
-        const onSet = getOnSetHandler(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        await onSet(52);
-        expect(system.config.setHumidityConfig).toHaveBeenCalledWith(
-          'home',
-          undefined,
-          undefined,
-          undefined,
-          52,
-        );
-      });
+    test('allows the 46-65% range (home 46-58, away/vacation 55-65)', () => {
+      const service = wrapHumidifierService(platform, context);
+      const char = service.getCharacteristic(MockCharacteristic.RelativeHumidityDehumidifierThreshold);
+      expect(char.setProps).toHaveBeenCalledWith(expect.objectContaining({ minValue: 46, maxValue: 65 }));
+    });
 
-      test('rounds 53 to 54 on set', async () => {
-        const service = wrapHumidifierService(platform, context);
-        const onSet = getOnSetHandler(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        await onSet(53);
-        expect(system.config.setHumidityConfig).toHaveBeenCalledWith(
-          'home',
-          undefined,
-          undefined,
-          undefined,
-          54,
-        );
-      });
-
-      test('rounds 51 to 52 on set', async () => {
-        const service = wrapHumidifierService(platform, context);
-        const onSet = getOnSetHandler(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        await onSet(51);
-        expect(system.config.setHumidityConfig).toHaveBeenCalledWith(
-          'home',
-          undefined,
-          undefined,
-          undefined,
-          52,
-        );
-      });
-
-      test('clamps and rounds values below minimum', async () => {
-        const service = wrapHumidifierService(platform, context);
-        const onSet = getOnSetHandler(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        await onSet(40);
-        expect(system.config.setHumidityConfig).toHaveBeenCalledWith(
-          'home',
-          undefined,
-          undefined,
-          undefined,
-          46,
-        );
-      });
-
-      test('clamps and rounds values above maximum', async () => {
-        const service = wrapHumidifierService(platform, context);
-        const onSet = getOnSetHandler(
-          service, MockCharacteristic.RelativeHumidityDehumidifierThreshold,
-        );
-        await onSet(65);
-        expect(system.config.setHumidityConfig).toHaveBeenCalledWith(
-          'home',
-          undefined,
-          undefined,
-          undefined,
-          58,
-        );
-      });
+    test('passes the value to the model, which converts it for the profile', async () => {
+      const service = wrapHumidifierService(platform, context);
+      await getOnSetHandler(service, MockCharacteristic.RelativeHumidityDehumidifierThreshold)(53);
+      expect(system.config.setHumidityConfig).toHaveBeenCalledWith('home', undefined, undefined, undefined, 53);
     });
   });
-
   describe('activity resolution', () => {
     test('uses vacation activity when status reports vacation', async () => {
       system.status.getZoneActivity.mockResolvedValue('vacation');

@@ -612,34 +612,34 @@ describe('SystemModelGraphQL', () => {
         expect(state).toEqual('off');
       });
 
-      test('getActivityDehumidifierState returns dehumidifier state for home', async () => {
-        const { model } = createSystemModel();
-        // humidityHome has humid='on', returns it
-        const state = await model.config.getActivityDehumidifierState(ACTIVITY.HOME);
-        expect(state).toEqual('on');
+      test('getActivityDehumidifierState is always on for the home profile', async () => {
+        const { model, response } = createSystemModel();
+        response.infinitySystems[0].config.humidityHome = {
+          ...response.infinitySystems[0].config.humidityHome, humid: 'off', rclgovercool: 'off',
+        };
+        expect(await model.config.getActivityDehumidifierState(ACTIVITY.HOME)).toEqual('on');
       });
 
-      test('getActivityDehumidifierState is on when only rclgovercool is on', async () => {
+      test('getActivityDehumidifierState is off for away when cooling humidity is None (15)', async () => {
         const { model, response } = createSystemModel();
         response.infinitySystems[0].config.humidityAway = {
-          ...response.infinitySystems[0].config.humidityAway, humid: 'off', rclgovercool: 'on',
+          ...response.infinitySystems[0].config.humidityAway, rclg: 15, rclgovercool: 'on',
+        };
+        expect(await model.config.getActivityDehumidifierState(ACTIVITY.AWAY)).toEqual('off');
+      });
+
+      test('getActivityDehumidifierState is on for away with a 55-65% target', async () => {
+        const { model, response } = createSystemModel();
+        response.infinitySystems[0].config.humidityAway = {
+          ...response.infinitySystems[0].config.humidityAway, rclg: 13, humid: 'off',
         };
         expect(await model.config.getActivityDehumidifierState(ACTIVITY.AWAY)).toEqual('on');
       });
 
-      test('getActivityDehumidifierState reports a non-off humid mode as on', async () => {
+      test('getActivityDehumidifierTarget decodes away codes', async () => {
         const { model, response } = createSystemModel();
-        response.infinitySystems[0].config.humidityAway = {
-          ...response.infinitySystems[0].config.humidityAway, humid: 'manual', rclgovercool: 'off',
-        };
-        expect(await model.config.getActivityDehumidifierState(ACTIVITY.AWAY)).toEqual('on');
-      });
-
-      test('getActivityDehumidifierState returns off when both are off', async () => {
-        const { model } = createSystemModel();
-        // humidityAway has humid='off', rclgovercool='off'
-        const state = await model.config.getActivityDehumidifierState(ACTIVITY.AWAY);
-        expect(state).toEqual('off');
+        response.infinitySystems[0].config.humidityAway = { ...response.infinitySystems[0].config.humidityAway, rclg: 13 };
+        expect(await model.config.getActivityDehumidifierTarget(ACTIVITY.AWAY)).toEqual(60);
       });
 
       test('getActivityHumidifierTarget returns converted rhtg value', async () => {
@@ -705,9 +705,9 @@ describe('SystemModelGraphQL', () => {
         client.query.mockResolvedValue(response);
 
         const model = new SystemModelGraphQL(client, 'ABC123DEF456');
-        // rclg is undefined -> convertSystemDehum2CharDehum(0) -> 58
+        // Vacation uses the away codes; missing/None reads as the highest value, 65%
         const target = await model.config.getActivityDehumidifierTarget(ACTIVITY.VACATION);
-        expect(target).toEqual(58);
+        expect(target).toEqual(65);
       });
     });
   });
@@ -992,16 +992,26 @@ describe('SystemConfigModelGraphQL mutations', () => {
       expect(input.humidityHome).toBeDefined();
     });
 
-    test('sets dehumidifier fields (humid and rclgovercool)', async () => {
+    test('dehumidifier on/off changes only rclg, and only for away/vacation', async () => {
       const { model } = createSystemModelForMutations();
       const config = mockSystemConfig();
+      config.humidityAway = { ...config.humidityAway, rclg: 13 };
       const status = mockSystemStatus();
 
-      await model.config.setHumidityConfig(ACTIVITY.HOME, undefined, 'on');
-      const input = model.config.mutations[0](config, status) as any;
+      await model.config.setHumidityConfig(ACTIVITY.HOME, undefined, 'off');
+      const home = model.config.mutations[0](config, status) as any;
+      expect(home.humidityHome).toEqual(config.humidityHome); // home has no off setting
 
-      expect(input.humidityHome.humid).toEqual('on');
-      expect(input.humidityHome.rclgovercool).toEqual('on');
+      model.config.mutations = [];
+      await model.config.setHumidityConfig(ACTIVITY.AWAY, undefined, 'off');
+      const awayOff = model.config.mutations[0](config, status) as any;
+      expect(awayOff.humidityAway).toEqual({ ...config.humidityAway, rclg: 15 });
+
+      model.config.mutations = [];
+      config.humidityAway.rclg = 15;
+      await model.config.setHumidityConfig(ACTIVITY.AWAY, undefined, 'on');
+      const awayOn = model.config.mutations[0](config, status) as any;
+      expect(awayOn.humidityAway.rclg).toEqual(13);
     });
 
     test('sets humidifier target via convertCharHum2SystemHum', async () => {
@@ -1256,6 +1266,28 @@ describe('ventilator config', () => {
     expect(input.humidityAway.ventclg).toBe('off');
     expect(input.humidityAway.ventspdhtg).toBe('med');
     expect(input.humidityHome).toBeUndefined();
+  });
+
+  test('turning on keeps AUTO mode, and an off ventilator comes back in MANUAL', async () => {
+    const { model } = create();
+    const config = mockSystemConfig();
+    config.humidityHome = { ...config.humidityHome, venthtg: 'auto', ventspdhtg: 'med', ventclg: 'off', ventspdclg: 'off' };
+    await model.config.setActivityVentilator('home', true, null);
+    const input = model.config.mutations[0](config, mockSystemStatus()) as any;
+    expect(input.humidityHome.venthtg).toBe('auto');
+    expect(input.humidityHome.ventspdhtg).toBe('med');
+    expect(input.humidityHome.ventclg).toBe('manual');
+    expect(input.humidityHome.ventspdclg).toBe('low100'); // 'off' is not a speed
+  });
+
+  test('choosing a speed switches AUTO to MANUAL', async () => {
+    const { model } = create();
+    const config = mockSystemConfig();
+    config.humidityHome = { ...config.humidityHome, venthtg: 'auto', ventclg: 'auto' };
+    await model.config.setActivityVentilator('home', true, 'low25');
+    const input = model.config.mutations[0](config, mockSystemStatus()) as any;
+    expect([input.humidityHome.venthtg, input.humidityHome.ventclg]).toEqual(['manual', 'manual']);
+    expect(input.humidityHome.ventspdhtg).toBe('low25');
   });
 
   test('only the newest pending ventilator change is kept', async () => {

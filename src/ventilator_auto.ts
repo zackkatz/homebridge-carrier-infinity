@@ -1,7 +1,9 @@
+import { VENTILATOR_SPEEDS } from './api/constants';
+
 /**
  * Picks the ventilator level from the highest CO2 reading.
  *
- * Levels: 0 = off, 25/50/75/100 = speed. Steps up at once; steps down only
+ * Levels: 0 = off, 1-6 = low25, low50, low75, low100, med, high. Steps up at once; steps down only
  * after `confirmations` readings in a row at least `deadband` ppm below the
  * current step's threshold, so the speed doesn't flip back and forth near a
  * boundary.
@@ -11,13 +13,32 @@ export interface VentilatorAutoStep {
   level: number;
 }
 
+/** A step as written in config: a ventilator speed name or 'off'. */
+export interface VentilatorAutoStepConfig {
+  from: number;
+  speed: string;
+}
+
 export const DEFAULT_AUTO_STEPS: VentilatorAutoStep[] = [
   { from: 0, level: 0 },
-  { from: 400, level: 25 },
-  { from: 600, level: 50 },
-  { from: 750, level: 75 },
-  { from: 900, level: 100 },
+  { from: 400, level: 2 },
+  { from: 600, level: 4 },
+  { from: 750, level: 5 },
+  { from: 900, level: 6 },
 ];
+
+/** Converts config steps ({from, speed}) to levels; unknown speeds are dropped. */
+export function autoStepsFromConfig(steps: VentilatorAutoStepConfig[] | undefined): VentilatorAutoStep[] {
+  const out: VentilatorAutoStep[] = [];
+  for (const step of steps || []) {
+    const level = step.speed === 'off' ? 0 : VENTILATOR_SPEEDS.indexOf(step.speed) + 1;
+    const known = step.speed === 'off' || level > 0;
+    if (known && Number.isFinite(Number(step.from))) {
+      out.push({ from: Number(step.from), level });
+    }
+  }
+  return out;
+}
 
 export function autoLevelFor(co2: number, steps: VentilatorAutoStep[]): number {
   let level = steps[0].level;

@@ -12,6 +12,8 @@ import {
   convertCharHum2SystemHum,
   convertSystemDehum2CharDehum,
   convertCharDehum2SystemDehum,
+  convertAwayDehum2CharDehum,
+  convertCharDehum2AwayDehum,
 } from '../helpers';
 import { MemoizeExpiring } from 'typescript-memoize';
 import { Mutex, tryAcquire, E_ALREADY_LOCKED, E_CANCELED, E_TIMEOUT } from 'async-mutex';
@@ -49,7 +51,15 @@ import {
   UPDATE_INFINITY_ZONE_ACTIVITY,
   UPDATE_INFINITY_ZONE_CONFIG,
 } from './graphql_operations';
-import { ACTIVITY, SYSTEM_MODE, STATUS, SUBSCRIPTION, VENTILATOR_ON_MODE } from './constants';
+import {
+  ACTIVITY,
+  AWAY_DEHUMIDIFY_NONE,
+  SYSTEM_MODE,
+  STATUS,
+  SUBSCRIPTION,
+  VENTILATOR_MODE,
+  VENTILATOR_SPEEDS,
+} from './constants';
 
 /**
  * Base model for GraphQL API interactions
@@ -597,13 +607,20 @@ export class SystemConfigModelReadOnlyGraphQL {
 
   async getActivityDehumidifierState(activity: string): Promise<string> {
     await this.fetch();
-    const humidityConfig = this.getHumidityConfig(activity);
-    // Dehumidification is enabled when humid is set to anything but "off", or
-    // rclgovercool is "on". (`humid || rclgovercool` returned "off" whenever
-    // humid was "off", ignoring rclgovercool.)
-    const humid = humidityConfig?.humid;
-    const enabled = (humid !== undefined && humid !== STATUS.OFF) || humidityConfig?.rclgovercool === STATUS.ON;
-    return enabled ? STATUS.ON : STATUS.OFF;
+    // Per the Evolution Connex / Infinity owner's manual, the Home profile
+    // always has a cooling humidity target (46-58%), so it always
+    // dehumidifies when cooling. Away and Vacation can be set to "None"
+    // (rclg 15). Over-cool (rclgovercool) is a separate yes/no option, and
+    // `humid` follows the humidifier, not dehumidification.
+    if (this.isHomeHumidityProfile(activity)) {
+      return STATUS.ON;
+    }
+    const rclg = Number(this.getHumidityConfig(activity)?.rclg);
+    return !rclg || rclg === AWAY_DEHUMIDIFY_NONE ? STATUS.OFF : STATUS.ON;
+  }
+
+  protected isHomeHumidityProfile(activity: string): boolean {
+    return activity !== ACTIVITY.AWAY && activity !== ACTIVITY.VACATION;
   }
 
   async getVentilatorPresent(): Promise<boolean> {
@@ -658,8 +675,12 @@ export class SystemConfigModelReadOnlyGraphQL {
       this.log.warn(`Unexpected rclg value "${rclg}" for activity "${activity}", using default`);
     }
 
-    // rclg is stored as value/5 (e.g., 50% = 10), convert to actual percentage
-    return convertSystemDehum2CharDehum(rclg || 0);
+    // Home: 1-7 = 46-58%. Away/Vacation: 12/13/14 = 55/60/65%, 15 = none
+    // (shown as the highest value, 65%).
+    if (this.isHomeHumidityProfile(activity)) {
+      return convertSystemDehum2CharDehum(rclg || 0);
+    }
+    return convertAwayDehum2CharDehum(rclg || 0) ?? 65;
   }
 }
 
@@ -981,19 +1002,23 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
           : 'humidityHome';
       const humidityInput: HumidityConfigInput = { ...(config?.[activityKey] || {}) };
       if (on === false) {
-        humidityInput.venthtg = STATUS.OFF;
-        humidityInput.ventclg = STATUS.OFF;
-      } else {
-        if (on === true || speed) {
-          for (const key of ['venthtg', 'ventclg'] as const) {
-            if (!humidityInput[key] || humidityInput[key] === STATUS.OFF) {
-              humidityInput[key] = VENTILATOR_ON_MODE;
+        humidityInput.venthtg = VENTILATOR_MODE.OFF;
+        humidityInput.ventclg = VENTILATOR_MODE.OFF;
+      } else if (speed) {
+        // The six speeds (low25 ... high) are MANUAL-mode settings
+        humidityInput.venthtg = VENTILATOR_MODE.MANUAL;
+        humidityInput.ventclg = VENTILATOR_MODE.MANUAL;
+        humidityInput.ventspdhtg = speed;
+        humidityInput.ventspdclg = speed;
+      } else if (on === true) {
+        // Keep AUTO or MANUAL; a ventilator that was off comes back in MANUAL
+        for (const [mode, spd] of [['venthtg', 'ventspdhtg'], ['ventclg', 'ventspdclg']] as const) {
+          if (!humidityInput[mode] || humidityInput[mode] === VENTILATOR_MODE.OFF) {
+            humidityInput[mode] = VENTILATOR_MODE.MANUAL;
+            if (!humidityInput[spd] || !VENTILATOR_SPEEDS.includes(humidityInput[spd] as string)) {
+              humidityInput[spd] = 'low100';
             }
           }
-        }
-        if (speed) {
-          humidityInput.ventspdhtg = speed;
-          humidityInput.ventspdclg = speed;
         }
       }
       return { serial: this.unified.serialNumber, [activityKey]: humidityInput } as InfinityConfigInput;
@@ -1034,15 +1059,24 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
       if (humidifier !== undefined) {
         humidityInput.humidifier = humidifier;
       }
-      if (dehumidifier !== undefined) {
-        humidityInput.humid = dehumidifier;
-        humidityInput.rclgovercool = dehumidifier;
+      const isHome = activityKey === 'humidityHome';
+      if (dehumidifier !== undefined && !isHome) {
+        // Away/Vacation: "None" (15) turns dehumidification off; turning it
+        // back on uses 60% (13). The Home profile has no off setting, and
+        // over-cool and `humid` are separate settings, so neither is touched.
+        if (dehumidifier === STATUS.OFF) {
+          humidityInput.rclg = AWAY_DEHUMIDIFY_NONE;
+        } else if (Number(humidityInput.rclg) === AWAY_DEHUMIDIFY_NONE || !humidityInput.rclg) {
+          humidityInput.rclg = 13;
+        }
       }
       if (humidifierTarget !== undefined) {
         humidityInput.rhtg = convertCharHum2SystemHum(humidifierTarget);
       }
       if (dehumidifierTarget !== undefined) {
-        humidityInput.rclg = convertCharDehum2SystemDehum(dehumidifierTarget);
+        humidityInput.rclg = isHome
+          ? convertCharDehum2SystemDehum(dehumidifierTarget)
+          : convertCharDehum2AwayDehum(dehumidifierTarget);
       }
 
       const input: InfinityConfigInput = {

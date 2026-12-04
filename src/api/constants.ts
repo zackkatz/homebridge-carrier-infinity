@@ -33,9 +33,22 @@ export const SUBSCRIPTION = {
   PROFILE: 'updated_system_profile',
   CONFIG_MUTATE: 'mutate_config',
 };
-// Ventilator (air exchanger) speeds, slowest first. 'low50' is low speed for
-// half the time; 'low100' is low speed all the time.
-export const VENTILATOR_SPEEDS = ['low50', 'low100', 'med', 'high'];
+// Ventilator (air exchanger) speeds in MANUAL mode, slowest first, from the
+// Evolution Connex / Infinity owner's manual: Low 25%, Low 50%, Low 75%,
+// Low 100% (percent of each hour at low speed), Medium, High.
+export const VENTILATOR_SPEEDS = ['low25', 'low50', 'low75', 'low100', 'med', 'high'];
 
-// The mode the Carrier/Bryant apps use for a ventilator that is on.
-export const VENTILATOR_ON_MODE = 'manual';
+// In AUTO mode the speed is the maximum the system may use.
+export const VENTILATOR_AUTO_SPEEDS = ['low', 'med', 'high'];
+
+export const VENTILATOR_MODE = {
+  OFF: 'off',
+  MANUAL: 'manual',
+  AUTO: 'auto',
+};
+
+// Away/Vacation cooling humidity codes (Home uses 1-7 = 46-58%).
+// 12 = 55%, 13 = 60%, 14 = 65%, 15 = None (no dehumidification); 3 = 50% on
+// some systems.
+export const AWAY_DEHUMIDIFY_CODES: Record<number, number> = { 3: 50, 12: 55, 13: 60, 14: 65 };
+export const AWAY_DEHUMIDIFY_NONE = 15;

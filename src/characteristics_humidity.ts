@@ -103,32 +103,24 @@ class HumidifierTargetState extends ThermostatCharacteristicWrapper {
 
 class TargetDehumidifyPoint extends ThermostatCharacteristicWrapper {
   ctype = this.Characteristic.RelativeHumidityDehumidifierThreshold;
-  // API only accepts 46, 48, 50, 52, 54, 56, 58 (2% steps) but we use minStep: 1
-  // to avoid conflicts with humidifier's 5% steps. Rounding in get/set handles alignment.
-  props = {minValue: 46, maxValue: 58, minStep: 1};
+  // Owner's manual: Home cooling humidity is 46-58% in 2% steps; Away and
+  // Vacation are 55, 60 or 65% (or none). The model converts and rounds to the
+  // nearest value the current profile accepts. minStep 1 avoids conflicts with
+  // the humidifier's 5% steps on the same slider.
+  props = {minValue: 46, maxValue: 65, minStep: 1};
   default_value = 58;
 
   get = async () => {
-    const activity_name = await this.getActivity();
-    // Model returns actual percentage (46-58%)
-    const target = await this.system.config.getActivityDehumidifierTarget(activity_name);
-    // Round to nearest valid step (46, 48, 50, 52, 54, 56, 58)
-    const clamped = Math.min(58, Math.max(46, target));
-    return Math.round((clamped - 46) / 2) * 2 + 46;
+    return await this.system.config.getActivityDehumidifierTarget(await this.getActivity());
   };
 
   set = async (value) => {
-    const activity_name = await this.getActivity();
-    // Round to nearest valid step (46, 48, 50, 52, 54, 56, 58)
-    const clamped = Math.min(58, Math.max(46, Number(value)));
-    const rounded = Math.round((clamped - 46) / 2) * 2 + 46;
-    // setHumidityConfig expects actual percentage
     await this.system.config.setHumidityConfig(
-      activity_name,
+      await this.getActivity(),
       undefined,
       undefined,
       undefined,
-      rounded,
+      Number(value),
     );
   };
 }

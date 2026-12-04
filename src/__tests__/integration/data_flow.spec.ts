@@ -245,8 +245,8 @@ describe('Integration: write flow', () => {
     expect(input.humidityHome.rclg).toBe(4); // original fixture value
   });
 
-  test('setHumidityConfig for away targets humidityAway', async () => {
-    await system.config.setHumidityConfig(ACTIVITY.AWAY, undefined, 'on', undefined, 52);
+  test('setHumidityConfig for away targets humidityAway with away codes', async () => {
+    await system.config.setHumidityConfig(ACTIVITY.AWAY, undefined, 'on', undefined, 58);
     expect(system.config.mutations.length).toBeGreaterThan(0);
 
     const config = mockSystemConfig();
@@ -254,9 +254,11 @@ describe('Integration: write flow', () => {
     const input = system.config.mutations[0](config, status) as any;
 
     expect(input.humidityAway).toBeDefined();
-    expect(input.humidityAway.humid).toBe('on');
-    expect(input.humidityAway.rclgovercool).toBe('on');
-    expect(input.humidityAway.rclg).toBe(convertCharDehum2SystemDehum(52));
+    // Away cooling humidity: 12/13/14 = 55/60/65%; 58% is nearest 60% (13)
+    expect(input.humidityAway.rclg).toBe(13);
+    // humid and over-cool are separate settings and are left alone
+    expect(input.humidityAway.humid).toBe(config.humidityAway.humid);
+    expect(input.humidityAway.rclgovercool).toBe(config.humidityAway.rclgovercool);
     expect(input.humidityHome).toBeUndefined();
   });
 });

@@ -72,7 +72,7 @@
         "title": "Show Ventilator (Air Exchanger) Control",
         "type": "boolean",
         "default": false,
-        "description": "Adds a fan for the ventilator: off, plus 25/50/75/100% = Low (50%), Low, Medium, High. Only appears if the system reports a ventilator."
+        "description": "Adds a fan for the ventilator (ERV/HRV) with a 0-6 speed slider: off, Low 25%, Low 50%, Low 75%, Low 100%, Medium, High (the manual fresh-air settings). Only appears if the system reports a ventilator."
       },
       "ventilatorName": {
         "title": "Ventilator Name",
@@ -108,38 +108,50 @@
                   "type": "integer",
                   "minimum": 0
                 },
-                "level": {
+                "speed": {
                   "title": "Speed",
-                  "type": "integer",
+                  "type": "string",
                   "oneOf": [
                     {
                       "title": "Off",
                       "enum": [
-                        0
+                        "off"
                       ]
                     },
                     {
-                      "title": "25% (Low 50%)",
+                      "title": "Low 25%",
                       "enum": [
-                        25
+                        "low25"
                       ]
                     },
                     {
-                      "title": "50% (Low)",
+                      "title": "Low 50%",
                       "enum": [
-                        50
+                        "low50"
                       ]
                     },
                     {
-                      "title": "75% (Medium)",
+                      "title": "Low 75%",
                       "enum": [
-                        75
+                        "low75"
                       ]
                     },
                     {
-                      "title": "100% (High)",
+                      "title": "Low 100%",
                       "enum": [
-                        100
+                        "low100"
+                      ]
+                    },
+                    {
+                      "title": "Medium",
+                      "enum": [
+                        "med"
+                      ]
+                    },
+                    {
+                      "title": "High",
+                      "enum": [
+                        "high"
                       ]
                     }
                   ]
@@ -248,7 +260,7 @@
               "type": "array",
               "items": [
                 "ventilatorAuto.steps[].from",
-                "ventilatorAuto.steps[].level"
+                "ventilatorAuto.steps[].speed"
               ]
             },
             "ventilatorAuto.deadband",
