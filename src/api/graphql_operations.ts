@@ -231,6 +231,10 @@ export const GET_INFINITY_SYSTEMS = `
           rhtg
           rclg
           rclgovercool
+          venthtg
+          ventspdhtg
+          ventclg
+          ventspdclg
         }
         humidityHome {
           humid
@@ -238,6 +242,10 @@ export const GET_INFINITY_SYSTEMS = `
           rhtg
           rclg
           rclgovercool
+          venthtg
+          ventspdhtg
+          ventclg
+          ventspdclg
         }
       }
     }
