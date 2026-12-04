@@ -224,10 +224,11 @@ class HumidifierOnlyTargetState extends ThermostatCharacteristicWrapper {
 
 class HumidifierOnlyTargetPoint extends TargetHumidifyPoint {
   // Bryant's humidify targets are 5-45% in 5% steps, as in the Bryant app.
-  // The Home app's slider stops one step short of maxValue (seen with 5-45%
-  // and 0-45%: the top sent 40%), so the range runs to 50%. 50% sets 45%,
-  // Bryant's top. 0% turns the humidifier off.
-  props = {minValue: 0, maxValue: 50, minStep: 5};
+  // The slider still runs 0-100%: the Home app shows the target as a share
+  // of the slider's range (40 on a 0-45 slider read "Set to 88%"), so only a
+  // 0-100 range shows the real number. Above 45% snaps back to 45%, Bryant's
+  // top; 0% turns the humidifier off.
+  props = {minValue: 0, maxValue: 100, minStep: 5};
 
   set = async (value) => {
     const activity_name = await this.getActivity();

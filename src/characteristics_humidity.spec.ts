@@ -681,11 +681,11 @@ describe('HumidifierOnlyService', () => {
     expect(await getAsyncValue(wrap(), S)).toBe(S.HUMIDIFYING);
   });
 
-  test('humidify slider is 0-50% in 5% steps, so the Home app can reach 45%', async () => {
+  test('humidify slider is 0-100% in 5% steps, so the Home app shows the real target', async () => {
     const H = MockCharacteristic.RelativeHumidityHumidifierThreshold;
     const service = wrap();
     expect(service.getCharacteristic(H).setProps).toHaveBeenCalledWith(
-      expect.objectContaining({ minValue: 0, maxValue: 50, minStep: 5 }),
+      expect.objectContaining({ minValue: 0, maxValue: 100, minStep: 5 }),
     );
     system.config.getActivityHumidifierTarget.mockResolvedValue(40);
     expect(await getAsyncValue(service, H)).toBe(40);
@@ -695,10 +695,10 @@ describe('HumidifierOnlyService', () => {
     );
   });
 
-  test('45% and 50% both set 45%, Bryant\'s top', async () => {
+  test('anything from 45% up sets 45%, Bryant\'s top', async () => {
     const H = MockCharacteristic.RelativeHumidityHumidifierThreshold;
     const service = wrap();
-    for (const value of [45, 50]) {
+    for (const value of [45, 50, 100]) {
       await getOnSetHandler(service, H)(value);
       expect(system.config.setHumidityConfig).toHaveBeenLastCalledWith(
         expect.anything(), undefined, undefined, 45,
