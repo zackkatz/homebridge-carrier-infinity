@@ -80,7 +80,7 @@
         "title": "Show Ventilator (Air Exchanger) Control",
         "type": "boolean",
         "default": false,
-        "description": "Adds a fan for the ventilator (ERV/HRV) with a speed slider in 20% steps: Low 25%, Low 50%, Low 100%, Medium, High (Low 75% shows as 60%). Only appears if the system reports a ventilator."
+        "description": "Adds a fan for the ventilator (ERV/HRV) with a speed slider: Low 25% at 10%, Low 50% at 20%, Low 75% at 30%, Low 100% at 40%, Medium at 70%, High at 100%. Only appears if the system reports a ventilator."
       },
       "outdoorTemperatureName": {
         "title": "Outdoor Sensor Name",

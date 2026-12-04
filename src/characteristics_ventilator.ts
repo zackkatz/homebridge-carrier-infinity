@@ -11,10 +11,13 @@ import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel, det
  * Medium, High). The set is detected from the saved settings, or forced with
  * the ventilatorSpeeds option.
  *
- * The Home app shows a fan slider as a percent, and six speeds don't divide
- * 0-100% into round numbers, so the slider leaves out Low 75% and moves in
- * 20% steps: 20 Low 25%, 40 Low 50%, 60 Low 100%, 80 Medium, 100 High. Low 75%
- * (set by Auto or the Bryant app) shows as 60%. Three speeds are 33/67/100%.
+ * The Home app shows a fan slider as a percent, so each speed sits on a 10%
+ * grid in rough order of airflow: the four Low settings (part of each hour at
+ * low speed) fill the bottom, Medium and High the top. The spacing is an
+ * estimate, not a measured airflow. Six speeds: 10 Low 25%, 20 Low 50%,
+ * 30 Low 75%, 40 Low 100%, 70 Medium, 100 High; three speeds: 40, 70, 100.
+ * A position between speeds snaps to the nearest one. 0% is off, as the Home
+ * app turns a fan off at the bottom of the slider.
  * A profile in AUTO mode shows its maximum speed and switches to MANUAL when
  * a speed is chosen here.
  *
@@ -52,37 +55,36 @@ class VentilatorActive extends ThermostatCharacteristicWrapper {
   };
 }
 
-// The speeds the slider offers, one per step
-export function sliderSpeeds(speeds: string[]): string[] {
-  return speeds.length === 6 ? speeds.filter(speed => speed !== 'low75') : speeds;
-}
+// Slider position (percent) of each speed, by airflow
+const SPEED_PERCENT: Record<string, number> = {
+  low25: 10, low50: 20, low75: 30, low100: 40, low: 40, med: 70, high: 100,
+};
 
-// Slider step: 20% for the five six-speed positions; three speeds snap in code
-export function sliderStep(speeds: string[]): number {
-  return sliderSpeeds(speeds).length === 5 ? 20 : 1;
-}
-
-// Where the running speed sits on the slider (0 = off)
+// Where the running speed sits on the slider
 export function ventSpeed2Percent(speed: string, speeds: string[]): number {
-  const steps = sliderSpeeds(speeds);
   const own = convertCharLevel2SystemVentSpeed(convertSystemVentSpeed2CharLevel(speed, speeds), speeds);
-  const shown = steps.includes(own) ? own : 'low100';
-  return Math.round((steps.indexOf(shown) + 1) * 100 / steps.length);
+  return SPEED_PERCENT[own] ?? 100;
 }
 
-// The speed for a slider position; any position above 0 is at least the lowest
+// The speed nearest a slider position (ties go to the faster speed);
+// any position above 0 is at least the slowest
 export function ventPercent2Speed(percent: number, speeds: string[]): string | null {
-  const steps = sliderSpeeds(speeds);
   if (percent <= 0) {
     return null;
   }
-  const i = Math.min(steps.length, Math.max(1, Math.round(percent * steps.length / 100)));
-  return steps[i - 1];
+  let best = speeds[0];
+  for (const speed of speeds) {
+    const distance = Math.abs((SPEED_PERCENT[speed] ?? 100) - percent);
+    if (distance <= Math.abs((SPEED_PERCENT[best] ?? 100) - percent)) {
+      best = speed;
+    }
+  }
+  return best;
 }
 
 class VentilatorSpeed extends ThermostatCharacteristicWrapper {
   ctype = this.Characteristic.RotationSpeed;
-  props = { minValue: 0, maxValue: 100, minStep: 20 };
+  props = { minValue: 0, maxValue: 100, minStep: 10 };
 
   get = async () => {
     const [mode, speed] = await this.system.config.getActivityVentilator(await this.getActivity());
