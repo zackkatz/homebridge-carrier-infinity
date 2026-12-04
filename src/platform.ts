@@ -84,9 +84,8 @@ export class CarrierInfinityHomebridgePlatform implements DynamicPlatformPlugin 
       system.log.info('Discovered system');
       // -> System Accessory: Outdoor Temp Sensor
       if (this.config['showOutdoorTemperatureSensor']) {
-        const oatName = systemCount > 1
-          ? `${systemName} Outdoor Temperature`
-          : 'Outdoor Temperature';
+        const oatBase = this.config['outdoorTemperatureName'] || 'Outdoor Temperature';
+        const oatName = systemCount > 1 ? `${systemName} ${oatBase}` : oatBase;
         new OutdoorTemperatureAccessory(
           this,
           {...context_system, name: oatName},

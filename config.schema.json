@@ -82,6 +82,15 @@
         "default": false,
         "description": "Adds a fan for the ventilator (ERV/HRV) with a 0-6 speed slider: off, Low 25%, Low 50%, Low 75%, Low 100%, Medium, High (the manual fresh-air settings). Only appears if the system reports a ventilator."
       },
+      "outdoorTemperatureName": {
+        "title": "Outdoor Sensor Name",
+        "type": "string",
+        "placeholder": "Outdoor Temperature",
+        "description": "The name in the Home app. Useful when another outdoor sensor is already called Outdoor Temperature.",
+        "condition": {
+          "functionBody": "return model.showOutdoorTemperatureSensor === true;"
+        }
+      },
       "ventilatorName": {
         "title": "Ventilator Name",
         "type": "string",
@@ -307,6 +316,7 @@
           "helpvalue": "<em class='primary-text'>Show additional environmental sensors in HomeKit.</em>"
         },
         "showOutdoorTemperatureSensor",
+        "outdoorTemperatureName",
         {
           "type": "help",
           "helpvalue": "<em class='primary-text'>Show the thermostat's environmental sensors as discete sensors in HomeKit (as opposed to only being shown as part of the thermostat accessory in HomeKit).</em>"

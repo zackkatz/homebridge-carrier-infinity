@@ -243,6 +243,20 @@ describe('CarrierInfinityHomebridgePlatform', () => {
       );
     });
 
+    test('uses the configured outdoor sensor name', async () => {
+      const { platform } = createPlatform({
+        showOutdoorTemperatureSensor: true,
+        outdoorTemperatureName: 'Condenser Sensor',
+      });
+
+      await platform.discoverSystems();
+
+      expect(OutdoorTemperatureAccessory).toHaveBeenCalledWith(
+        platform,
+        expect.objectContaining({ name: 'Condenser Sensor' }),
+      );
+    });
+
     test('does NOT create outdoor temp accessory when config is false', async () => {
       const { platform } = createPlatform({ showOutdoorTemperatureSensor: false });
 

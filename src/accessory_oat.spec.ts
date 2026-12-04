@@ -102,6 +102,29 @@ describe('OutdoorTemperatureAccessory', () => {
       expect(platform.api.registerPlatformAccessories).toHaveBeenCalled();
     });
 
+    test('names the sensor, including the name the Home app shows', () => {
+      const accessory = new OutdoorTemperatureAccessory(platform as any, context);
+      const service = (accessory.accessory as any).getService(MockService.TemperatureSensor);
+      expect(service.addOptionalCharacteristic).toHaveBeenCalledWith(MockCharacteristic.ConfiguredName);
+      expect(service.setCharacteristic).toHaveBeenCalledWith(MockCharacteristic.Name, 'Outdoor Temperature');
+      expect(service.setCharacteristic).toHaveBeenCalledWith(MockCharacteristic.ConfiguredName, 'Outdoor Temperature');
+    });
+
+    test('renames a cached accessory when the configured name changes', () => {
+      const uuid = platform.api.hap.uuid.generate('OAT:ABC123DEF456');
+      const cached = platform.api.platformAccessory('Outdoor Temperature', uuid);
+      cached.addService(MockService.TemperatureSensor);
+      platform.restored_accessories[uuid] = cached;
+      platform.api.updatePlatformAccessories.mockClear();
+
+      new OutdoorTemperatureAccessory(platform as any, { ...context, name: 'Condenser Sensor' });
+
+      expect(cached.displayName).toBe('Condenser Sensor');
+      const service = cached.getService(MockService.TemperatureSensor);
+      expect(service.setCharacteristic).toHaveBeenCalledWith(MockCharacteristic.ConfiguredName, 'Condenser Sensor');
+      expect(platform.api.updatePlatformAccessories).toHaveBeenLastCalledWith([cached]);
+    });
+
     test('stores itself in platform.accessories', () => {
       const accessory = new OutdoorTemperatureAccessory(platform as any, context);
       const uuid = platform.api.hap.uuid.generate.mock.results[0].value;

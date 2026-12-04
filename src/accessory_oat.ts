@@ -1,3 +1,4 @@
+import { Service } from 'homebridge';
 import { CarrierInfinityHomebridgePlatform } from './platform';
 import { AccessoryInformation, CharacteristicWrapper, MultiWrapper } from './characteristics_base';
 import { convertSystemTemp2CharTemp } from './helpers';
@@ -29,13 +30,13 @@ export class OutdoorTemperatureAccessory extends BaseAccessory {
   ) {
     super(platform, context);
 
+    const service = this.accessory.getService(this.platform.Service.TemperatureSensor) ||
+      this.accessory.addService(this.platform.Service.TemperatureSensor);
     new OutdoorTempSensorService(
       this.platform,
       this.accessory.context,
-    ).wrap(
-      this.accessory.getService(this.platform.Service.TemperatureSensor) ||
-      this.accessory.addService(this.platform.Service.TemperatureSensor),
-    );
+    ).wrap(service);
+    this.applyName(service, context.name);
 
     new AccessoryInformation(
       this.platform,
@@ -45,5 +46,21 @@ export class OutdoorTemperatureAccessory extends BaseAccessory {
       this.accessory.addService(this.platform.Service.AccessoryInformation),
     );
 
+  }
+
+  // The name can change in settings after the accessory is cached and paired.
+  // ConfiguredName is what the Home app shows and follows when it changes.
+  private applyName(service: Service, name: string): void {
+    const configuredName = this.platform.Characteristic.ConfiguredName;
+    if (!service.testCharacteristic(configuredName)) {
+      service.addOptionalCharacteristic(configuredName);
+    }
+    service
+      .setCharacteristic(this.platform.Characteristic.Name, name)
+      .setCharacteristic(configuredName, name);
+    if (this.accessory.displayName !== name) {
+      this.accessory.displayName = name;
+      this.platform.api.updatePlatformAccessories([this.accessory]);
+    }
   }
 }
