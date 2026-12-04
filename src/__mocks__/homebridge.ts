@@ -53,6 +53,15 @@ export function mockService(name?: string) {
       return chars[key];
     }),
     setCharacteristic: jest.fn((_ctype: any, _value: any) => svc),
+    testCharacteristic: jest.fn((ctype: any) => {
+      const key = typeof ctype === 'string' ? ctype : (ctype?.UUID || String(ctype));
+      return key in chars;
+    }),
+    removeCharacteristic: jest.fn((char: any) => {
+      for (const key of Object.keys(chars)) {
+        if (chars[key] === char) delete chars[key];
+      }
+    }),
     addLinkedService: jest.fn(),
     addOptionalCharacteristic: jest.fn(),
   };

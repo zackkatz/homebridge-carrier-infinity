@@ -70,6 +70,8 @@ class HumidifierCurrentState extends ThermostatCharacteristicWrapper {
 
 class HumidifierTargetState extends ThermostatCharacteristicWrapper {
   ctype = this.Characteristic.TargetHumidifierDehumidifierState;
+  // Undo a humidifier-only limit kept in Homebridge's accessory cache.
+  props = {validValues: [0, 1, 2]};
   get = async () => {
     const activity_name = await this.getActivity();
     const [humidifier, dehumidifier] = await Promise.all([
@@ -177,6 +179,49 @@ class TargetHumidifyPoint extends ThermostatCharacteristicWrapper {
 }
 
 
+// Humidifier only: the tile controls the whole-house humidifier and nothing
+// else. Dehumidifying is the air conditioner's cooling humidity setting, so
+// it is left out of this tile.
+class HumidifierOnlyActive extends ThermostatCharacteristicWrapper {
+  ctype = this.Characteristic.Active;
+  get = async () => {
+    const humidifier = await this.system.config.getActivityHumidifierState(await this.getActivity());
+    return humidifier === STATUS.ON ? this.Characteristic.Active.ACTIVE : this.Characteristic.Active.INACTIVE;
+  };
+
+  set = async (value) => {
+    const humidifier = value === this.Characteristic.Active.ACTIVE ? STATUS.ON : STATUS.OFF;
+    await this.system.config.setHumidityConfig(await this.getActivity(), humidifier);
+  };
+}
+
+class HumidifierOnlyCurrentState extends ThermostatCharacteristicWrapper {
+  ctype = this.Characteristic.CurrentHumidifierDehumidifierState;
+  get = async () => {
+    const [running, humidifier] = await Promise.all([
+      this.system.status.getHumidifier(),
+      this.system.config.getActivityHumidifierState(await this.getActivity()),
+    ]);
+    if (humidifier !== STATUS.ON) {
+      return this.Characteristic.CurrentHumidifierDehumidifierState.INACTIVE;
+    }
+    return running === STATUS.ON
+      ? this.Characteristic.CurrentHumidifierDehumidifierState.HUMIDIFYING
+      : this.Characteristic.CurrentHumidifierDehumidifierState.IDLE;
+  };
+}
+
+class HumidifierOnlyTargetState extends ThermostatCharacteristicWrapper {
+  ctype = this.Characteristic.TargetHumidifierDehumidifierState;
+  // Humidifier is the only mode, so the Home app shows no mode picker.
+  props = {minValue: 1, maxValue: 1, validValues: [1]};
+  default_value = 1;
+  get = async () => this.Characteristic.TargetHumidifierDehumidifierState.HUMIDIFIER;
+  set = async () => {
+    // Nothing to change: Active turns the humidifier on and off.
+  };
+}
+
 export class ThermostatRHService extends MultiWrapper {
   WRAPPERS = [
     CurrentRH,
@@ -191,5 +236,15 @@ export class HumidifierService extends MultiWrapper {
     HumidifierTargetState,
     TargetHumidifyPoint,
     TargetDehumidifyPoint,
+  ];
+}
+
+export class HumidifierOnlyService extends MultiWrapper {
+  WRAPPERS = [
+    CurrentRH,
+    HumidifierOnlyActive,
+    HumidifierOnlyCurrentState,
+    HumidifierOnlyTargetState,
+    TargetHumidifyPoint,
   ];
 }

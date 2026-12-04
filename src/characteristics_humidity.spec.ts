@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { mockService, MockCharacteristic, MockService, MockHapStatusError } from './__mocks__/homebridge';
 import { mockSystemModel } from './__mocks__/system_model';
-import { HumidifierService, ThermostatRHService } from './characteristics_humidity';
+import { HumidifierOnlyService, HumidifierService, ThermostatRHService } from './characteristics_humidity';
 import { STATUS } from './api/constants';
 
 function createMockPlatform(systemModel: any) {
@@ -615,5 +615,75 @@ describe('HumidifierService', () => {
         expect(char.onSet).not.toHaveBeenCalled();
       }
     });
+  });
+});
+
+describe('HumidifierOnlyService', () => {
+  let system: ReturnType<typeof mockSystemModel>;
+  let platform: any;
+  let context: any;
+  const T = MockCharacteristic.TargetHumidifierDehumidifierState;
+  const S = MockCharacteristic.CurrentHumidifierDehumidifierState;
+
+  function wrap() {
+    const service = mockService();
+    new HumidifierOnlyService(platform, context).wrap(service);
+    return service;
+  }
+
+  beforeEach(() => {
+    system = mockSystemModel();
+    platform = createMockPlatform(system);
+    context = createContext();
+  });
+
+  test('Active follows the humidifier alone, even while the AC dehumidifies', async () => {
+    system.config.getActivityHumidifierState.mockResolvedValue(STATUS.OFF);
+    system.config.getActivityDehumidifierState.mockResolvedValue(STATUS.ON);
+    expect(await getAsyncValue(wrap(), MockCharacteristic.Active)).toBe(MockCharacteristic.Active.INACTIVE);
+
+    system.config.getActivityHumidifierState.mockResolvedValue(STATUS.ON);
+    expect(await getAsyncValue(wrap(), MockCharacteristic.Active)).toBe(MockCharacteristic.Active.ACTIVE);
+  });
+
+  test('turning on and off changes only the humidifier', async () => {
+    const service = wrap();
+    const set = getOnSetHandler(service, MockCharacteristic.Active);
+    await set(MockCharacteristic.Active.INACTIVE);
+    await flushAsync();
+    expect(system.config.setHumidityConfig).toHaveBeenLastCalledWith(expect.anything(), STATUS.OFF);
+    await set(MockCharacteristic.Active.ACTIVE);
+    await flushAsync();
+    expect(system.config.setHumidityConfig).toHaveBeenLastCalledWith(expect.anything(), STATUS.ON);
+  });
+
+  test('mode is always Humidifier, and the Home app is offered no other', async () => {
+    system.config.getActivityHumidifierState.mockResolvedValue(STATUS.OFF);
+    const service = wrap();
+    expect(await getAsyncValue(service, T)).toBe(T.HUMIDIFIER);
+    expect(service.getCharacteristic(T).setProps).toHaveBeenCalledWith(
+      expect.objectContaining({ validValues: [T.HUMIDIFIER] }),
+    );
+    await getOnSetHandler(service, T)(T.HUMIDIFIER);
+    expect(system.config.setHumidityConfig).not.toHaveBeenCalled();
+  });
+
+  test('status: off, idle, or humidifying; never dehumidifying', async () => {
+    system.status.getDehumidifier.mockResolvedValue(STATUS.ON);
+    system.config.getActivityHumidifierState.mockResolvedValue(STATUS.OFF);
+    expect(await getAsyncValue(wrap(), S)).toBe(S.INACTIVE);
+
+    system.config.getActivityHumidifierState.mockResolvedValue(STATUS.ON);
+    system.status.getHumidifier.mockResolvedValue(STATUS.OFF);
+    expect(await getAsyncValue(wrap(), S)).toBe(S.IDLE);
+
+    system.status.getHumidifier.mockResolvedValue(STATUS.ON);
+    expect(await getAsyncValue(wrap(), S)).toBe(S.HUMIDIFYING);
+  });
+
+  test('has the humidify target and no dehumidify target', async () => {
+    const service = wrap();
+    expect(service.getCharacteristic(MockCharacteristic.RelativeHumidityHumidifierThreshold).onGet).toHaveBeenCalled();
+    expect(service.testCharacteristics[MockCharacteristic.RelativeHumidityDehumidifierThreshold.UUID]).toBeUndefined();
   });
 });

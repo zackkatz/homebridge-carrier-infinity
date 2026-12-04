@@ -204,6 +204,28 @@ describe('ThermostatAccessory', () => {
       new ThermostatAccessory(platform as any, context);
       expect(restored.removeService).toHaveBeenCalledWith(existingHumidifierService);
     });
+
+    test('humidifierOnly removes a cached dehumidify slider', () => {
+      const uuid = 'uuid-ABC123DEF456:0';
+      const restored = mockPlatformAccessoryWithInfo('Restored', uuid);
+      const existing = mockService('HumidifierDehumidifier');
+      const dehumidify = existing.getCharacteristic(MockCharacteristic.RelativeHumidityDehumidifierThreshold);
+      restored._services['HumidifierDehumidifier'] = existing;
+      platform = createMockPlatform({ showHumidifierDehumidifier: true, humidifierOnly: true });
+      platform.restored_accessories[uuid] = restored;
+
+      new ThermostatAccessory(platform as any, context);
+      expect(existing.removeCharacteristic).toHaveBeenCalledWith(dehumidify);
+      expect(existing.testCharacteristic(MockCharacteristic.RelativeHumidityDehumidifierThreshold)).toBe(false);
+    });
+
+    test('without humidifierOnly the dehumidify slider stays', () => {
+      platform = createMockPlatform({ showHumidifierDehumidifier: true });
+      const accessory = new ThermostatAccessory(platform as any, context);
+      const service = (accessory.accessory as any).getService(MockService.HumidifierDehumidifier);
+      expect(service.removeCharacteristic).not.toHaveBeenCalled();
+      expect(service.testCharacteristic(MockCharacteristic.RelativeHumidityDehumidifierThreshold)).toBe(true);
+    });
   });
 
   describe('characteristic wrappers', () => {

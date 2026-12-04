@@ -68,6 +68,13 @@
         "default": false,
         "required": true
       },
+      "humidifierOnly": {
+        "title": "Humidifier only",
+        "type": "boolean",
+        "default": false,
+        "description": "The tile controls only the whole-house humidifier: on/off and the 'humidify below' target. Dehumidifying is done by the air conditioner, so its setting stays in the thermostat or Bryant/Carrier app.",
+        "condition": { "functionBody": "return model.showHumidifierDehumidifier === true;" }
+      },
       "showVentilatorControl": {
         "title": "Show Ventilator (Air Exchanger) Control",
         "type": "boolean",
@@ -258,6 +265,7 @@
           "helpvalue": "<h5>Humidity Control</h5><em class='primary-text'>Show humidifier and dehumidifier controls for systems with built-in humidity management. Allows you to view and set humidity targets.</em>"
         },
         "showHumidifierDehumidifier",
+        "humidifierOnly",
         {
           "type": "help",
           "helpvalue": "<h5>Ventilator Control</h5><em class='primary-text'>Show the ventilator (air exchanger, ERV/HRV) as a fan. It changes the comfort profile of the current activity, for heating and cooling. Optional: let Airthings CO2 sensors set the speed (adds an Auto switch; any manual change turns it off). Create an Airthings API client at <a href='https://dashboard.airthings.com/integrations/api-integration'>dashboard.airthings.com</a>.</em>"

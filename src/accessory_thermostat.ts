@@ -7,7 +7,7 @@ import {
   convertSystemTemp2CharTemp,
 } from './helpers';
 import { safeSetProps } from './characteristics_base';
-import { ThermostatRHService, HumidifierService } from './characteristics_humidity';
+import { ThermostatRHService, HumidifierService, HumidifierOnlyService } from './characteristics_humidity';
 import { FanService } from './characteristics_fan';
 import { ACService } from './characteristics_ac';
 import { BaseAccessory } from './accessory_base';
@@ -111,16 +111,26 @@ export class ThermostatAccessory extends BaseAccessory {
       this.platform.Service.HumidifierDehumidifier,
     );
 
+    const humidifierOnly = this.platform.config['humidifierOnly'] === true;
+    const service = this.humidifier_service;
+
     this.system.config.fetch().then(async () => {
-      this.humidifier_service?.setCharacteristic(
+      service.setCharacteristic(
         this.platform.Characteristic.Name,
-        await this.system.config.getZoneName(this.accessory.context.zone) + ' Humidity',
+        await this.system.config.getZoneName(this.accessory.context.zone) +
+          (humidifierOnly ? ' Humidifier' : ' Humidity'),
       );
     });
 
-    new HumidifierService(
-      this.platform,
-      this.accessory.context,
-    ).wrap(this.humidifier_service);
+    if (humidifierOnly) {
+      // Drop the dehumidify slider a cached accessory may still have.
+      const dehumidify = this.platform.Characteristic.RelativeHumidityDehumidifierThreshold;
+      if (service.testCharacteristic(dehumidify)) {
+        service.removeCharacteristic(service.getCharacteristic(dehumidify));
+      }
+      new HumidifierOnlyService(this.platform, this.accessory.context).wrap(service);
+    } else {
+      new HumidifierService(this.platform, this.accessory.context).wrap(service);
+    }
   }
 }
