@@ -61,6 +61,8 @@ Set `showVentilatorControl` to `true` to add a fan for the ventilator (ERV/HRV).
 | 5 | Medium, `med` | |
 | 6 | High, `high` | |
 
+Older systems have only three speeds (Low, Medium, High). The plugin detects which set a system uses from its saved settings (`low25`…`low100` mean six; plain `low` means three; anything else is treated as three, which every system accepts) and sizes the slider to match (0–6 or 0–3). Force it with `ventilatorSpeeds`: `"six"` or `"three"` (default `"auto"`). On a three-speed system, Auto `steps` use `low`, `med`, `high` (defaults: 400 low, 600 med, 800 high).
+
 Changes apply to the comfort profile of the current activity (Home for home/wake/sleep/manual, Away, or Vacation), for both heating and cooling, and take 1–2 minutes to reach the system. A profile in AUTO fresh-air mode shows its maximum speed (Low = 4, Medium = 5, High = 6); choosing a speed switches it to MANUAL. `ventilatorName` renames the fan (default "Ventilator").
 
 ### Automatic ventilation from Airthings CO2

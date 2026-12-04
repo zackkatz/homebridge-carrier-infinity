@@ -82,6 +82,17 @@
           "functionBody": "return model.showVentilatorControl === true;"
         }
       },
+      "ventilatorSpeeds": {
+        "title": "Ventilator Speeds",
+        "type": "string",
+        "default": "auto",
+        "oneOf": [
+          { "title": "Detect from the system's settings", "enum": ["auto"] },
+          { "title": "Six (Low 25/50/75/100%, Medium, High)", "enum": ["six"] },
+          { "title": "Three (Low, Medium, High)", "enum": ["three"] }
+        ],
+        "condition": { "functionBody": "return model.showVentilatorControl === true;" }
+      },
       "ventilatorAuto": {
         "title": "Automatic ventilation from Airthings CO2",
         "type": "object",
@@ -152,6 +163,12 @@
                       "title": "High",
                       "enum": [
                         "high"
+                      ]
+                    },
+                    {
+                      "title": "Low (three-speed systems)",
+                      "enum": [
+                        "low"
                       ]
                     }
                   ]
@@ -247,6 +264,7 @@
         },
         "showVentilatorControl",
         "ventilatorName",
+        "ventilatorSpeeds",
         {
           "key": "ventilatorAuto",
           "type": "fieldset",
