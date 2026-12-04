@@ -586,6 +586,20 @@ describe('SystemModelGraphQL', () => {
         expect(nextTime).toEqual('06:00');
       });
 
+      test('skips periods switched off in the schedule', async () => {
+        // Bryant keeps unused periods at 00:00, switched off (seen on a live system)
+        jest.setSystemTime(new Date(2025, 0, 15, 23, 0, 0)); // Wednesday
+        const { model, response } = createSystemModel();
+        for (const day of (response.infinitySystems[0].config.zones[0] as any).program.day) {
+          day.period.unshift({ ...day.period[0], id: '0', activity: 'home', time: '00:00', enabled: 'off' });
+          day.period.find((p: any) => p.time === '12:00').enabled = 'off';
+        }
+        expect(await model.config.getZoneNextActivityTime('1')).toEqual('06:00');
+
+        jest.setSystemTime(new Date(2025, 0, 15, 10, 0, 0));
+        expect(await model.config.getZoneNextActivityTime('1')).toEqual('17:00');
+      });
+
       test('returns the very next period when right before one', async () => {
         // At 16:59, next activity should be home@17:00
         jest.setSystemTime(new Date(2025, 0, 15, 16, 59, 0)); // Wednesday

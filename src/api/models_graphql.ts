@@ -568,9 +568,11 @@ export class SystemConfigModelReadOnlyGraphQL {
     await this.fetch();
     const now = new Date();
     const program_obj = this.getZone(zone).program;
-    const day_obj = program_obj.day[now.getDay()];
+    // Periods switched off in the schedule don't start an activity, so a hold
+    // must not end at their time (Bryant keeps unused ones at 00:00, off).
+    const enabled = (day: number) => program_obj.day[day % 7].period.filter(p => p.enabled === STATUS.ON);
 
-    for (const period of day_obj.period) {
+    for (const period of enabled(now.getDay())) {
       const time = period.time;
       const [hours, minutes] = time.split(':').map(Number);
       if (
@@ -581,9 +583,15 @@ export class SystemConfigModelReadOnlyGraphQL {
       }
     }
 
-    // Next activity is first from tomorrow
-    const tomorrow_obj = program_obj.day[(now.getDay() + 1) % 7];
-    return tomorrow_obj.period[0].time;
+    // Next activity is the first one on a following day
+    for (let d = 1; d <= 7; d++) {
+      const periods = enabled(now.getDay() + d);
+      if (periods.length > 0) {
+        return periods[0].time;
+      }
+    }
+    // No scheduled periods at all: hold until the schedule's next midnight
+    return '00:00';
   }
 
   protected getHumidityConfig(activity: string) {
