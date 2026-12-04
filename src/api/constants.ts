@@ -33,3 +33,9 @@ export const SUBSCRIPTION = {
   PROFILE: 'updated_system_profile',
   CONFIG_MUTATE: 'mutate_config',
 };
+// Ventilator (air exchanger) speeds, slowest first. 'low50' is low speed for
+// half the time; 'low100' is low speed all the time.
+export const VENTILATOR_SPEEDS = ['low50', 'low100', 'med', 'high'];
+
+// The mode the Carrier/Bryant apps use for a ventilator that is on.
+export const VENTILATOR_ON_MODE = 'manual';

@@ -34,6 +34,7 @@ import {
   GetUserResponse,
 } from './interface_graphql_system';
 import {
+  HumidityConfigInput,
   InfinityConfigInput,
   InfinityZoneActivityInput,
   InfinityZoneConfigInput,
@@ -48,7 +49,7 @@ import {
   UPDATE_INFINITY_ZONE_ACTIVITY,
   UPDATE_INFINITY_ZONE_CONFIG,
 } from './graphql_operations';
-import { ACTIVITY, SYSTEM_MODE, STATUS, SUBSCRIPTION } from './constants';
+import { ACTIVITY, SYSTEM_MODE, STATUS, SUBSCRIPTION, VENTILATOR_ON_MODE } from './constants';
 
 /**
  * Base model for GraphQL API interactions
@@ -597,8 +598,32 @@ export class SystemConfigModelReadOnlyGraphQL {
   async getActivityDehumidifierState(activity: string): Promise<string> {
     await this.fetch();
     const humidityConfig = this.getHumidityConfig(activity);
-    // Dehumidification is enabled when humid is "on" or rclgovercool is "on"
-    return humidityConfig?.humid || humidityConfig?.rclgovercool || STATUS.OFF;
+    // Dehumidification is enabled when humid is set to anything but "off", or
+    // rclgovercool is "on". (`humid || rclgovercool` returned "off" whenever
+    // humid was "off", ignoring rclgovercool.)
+    const humid = humidityConfig?.humid;
+    const enabled = (humid !== undefined && humid !== STATUS.OFF) || humidityConfig?.rclgovercool === STATUS.ON;
+    return enabled ? STATUS.ON : STATUS.OFF;
+  }
+
+  async getVentilatorPresent(): Promise<boolean> {
+    await this.fetch();
+    return this.unified.getConfig().cfgvent === STATUS.ON;
+  }
+
+  /**
+   * Ventilator (air exchanger) setting for an activity's comfort profile:
+   * [mode, speed]. Mode is 'off' or the system's on mode (usually 'manual');
+   * speed is one of VENTILATOR_SPEEDS. The cooling setting is used while the
+   * system is in cool mode, the heating setting otherwise.
+   */
+  async getActivityVentilator(activity: string): Promise<[string, string]> {
+    await this.fetch();
+    const humidityConfig = this.getHumidityConfig(activity) || {};
+    if (this.unified.getConfig().mode === SYSTEM_MODE.COOL) {
+      return [humidityConfig.ventclg || STATUS.OFF, humidityConfig.ventspdclg || ''];
+    }
+    return [humidityConfig.venthtg || STATUS.OFF, humidityConfig.ventspdhtg || ''];
   }
 
   async getActivityHumidifierTarget(activity: string): Promise<number> {
@@ -644,6 +669,9 @@ export class SystemConfigModelReadOnlyGraphQL {
 interface ConfigMutationGraphQL {
   (config: InfinitySystemConfig, status: InfinitySystemStatus): InfinityConfigInput | InfinityZoneActivityInput | InfinityZoneConfigInput;
 }
+
+// Ventilator mutations are tagged so only the newest pending one is sent.
+type VentilatorMutation = ConfigMutationGraphQL & { ventilator?: boolean };
 
 /**
  * System Config Model (Writable) - GraphQL Version
@@ -932,6 +960,48 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
     };
 
     this.mutations.push(m1, m2);
+    this.push();
+  }
+
+  /**
+   * Turn the ventilator (air exchanger) on or off and/or set its speed in an
+   * activity's comfort profile, for both heating and cooling.
+   *
+   * on: true/false, or null to keep. speed: one of VENTILATOR_SPEEDS, or null
+   * to keep. Turning on keeps the current on mode, or uses 'manual' when the
+   * ventilator was off. Only the newest pending ventilator change is sent, so
+   * a burst of slider values becomes one API call.
+   */
+  async setActivityVentilator(activity: string, on: boolean | null, speed: string | null): Promise<void> {
+    this.log.debug(`Setting ventilator for ${activity}:`, on === null ? '' : `on=${on}`, speed ? `speed=${speed}` : '');
+
+    const m: ConfigMutationGraphQL = (config, _status) => {
+      const activityKey = activity === ACTIVITY.AWAY ? 'humidityAway'
+        : activity === ACTIVITY.VACATION ? 'humidityVacation'
+          : 'humidityHome';
+      const humidityInput: HumidityConfigInput = { ...(config?.[activityKey] || {}) };
+      if (on === false) {
+        humidityInput.venthtg = STATUS.OFF;
+        humidityInput.ventclg = STATUS.OFF;
+      } else {
+        if (on === true || speed) {
+          for (const key of ['venthtg', 'ventclg'] as const) {
+            if (!humidityInput[key] || humidityInput[key] === STATUS.OFF) {
+              humidityInput[key] = VENTILATOR_ON_MODE;
+            }
+          }
+        }
+        if (speed) {
+          humidityInput.ventspdhtg = speed;
+          humidityInput.ventspdclg = speed;
+        }
+      }
+      return { serial: this.unified.serialNumber, [activityKey]: humidityInput } as InfinityConfigInput;
+    };
+    (m as VentilatorMutation).ventilator = true;
+
+    this.mutations = this.mutations.filter(x => !(x as VentilatorMutation).ventilator);
+    this.mutations.push(m);
     this.push();
   }
 

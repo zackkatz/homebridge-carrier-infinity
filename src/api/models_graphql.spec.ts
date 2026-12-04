@@ -619,6 +619,22 @@ describe('SystemModelGraphQL', () => {
         expect(state).toEqual('on');
       });
 
+      test('getActivityDehumidifierState is on when only rclgovercool is on', async () => {
+        const { model, response } = createSystemModel();
+        response.infinitySystems[0].config.humidityAway = {
+          ...response.infinitySystems[0].config.humidityAway, humid: 'off', rclgovercool: 'on',
+        };
+        expect(await model.config.getActivityDehumidifierState(ACTIVITY.AWAY)).toEqual('on');
+      });
+
+      test('getActivityDehumidifierState reports a non-off humid mode as on', async () => {
+        const { model, response } = createSystemModel();
+        response.infinitySystems[0].config.humidityAway = {
+          ...response.infinitySystems[0].config.humidityAway, humid: 'manual', rclgovercool: 'off',
+        };
+        expect(await model.config.getActivityDehumidifierState(ACTIVITY.AWAY)).toEqual('on');
+      });
+
       test('getActivityDehumidifierState returns off when both are off', async () => {
         const { model } = createSystemModel();
         // humidityAway has humid='off', rclgovercool='off'
@@ -1191,5 +1207,64 @@ describe('zone 2 operations', () => {
     expect(input.serial).toEqual('ABC123DEF456');
     expect(input.zoneId).toEqual('2');
     expect(input.activityType).toEqual(ACTIVITY.MANUAL);
+  });
+});
+
+describe('ventilator config', () => {
+  function create(configOverrides: Record<string, any> = {}) {
+    const response = mockGetInfinitySystemsResponse();
+    Object.assign(response.infinitySystems[0].config, configOverrides);
+    const client = mockGraphQLClient();
+    client.query.mockResolvedValue(response);
+    client.mutate.mockResolvedValue({ updateInfinityConfig: { etag: 'new' } });
+    const model = new SystemModelGraphQL(client, 'ABC123DEF456');
+    return { model, response };
+  }
+
+  test('getVentilatorPresent follows cfgvent', async () => {
+    expect(await create({ cfgvent: 'on' }).model.config.getVentilatorPresent()).toBe(true);
+    expect(await create({ cfgvent: 'off' }).model.config.getVentilatorPresent()).toBe(false);
+  });
+
+  test('getActivityVentilator uses heating settings unless in cool mode', async () => {
+    const vent = { venthtg: 'manual', ventspdhtg: 'med', ventclg: 'off', ventspdclg: 'low100' };
+    const heat = create({ mode: 'heat' });
+    Object.assign(heat.response.infinitySystems[0].config.humidityHome, vent);
+    expect(await heat.model.config.getActivityVentilator('home')).toEqual(['manual', 'med']);
+    const cool = create({ mode: 'cool' });
+    Object.assign(cool.response.infinitySystems[0].config.humidityHome, vent);
+    expect(await cool.model.config.getActivityVentilator('home')).toEqual(['off', 'low100']);
+  });
+
+  test('setting a speed writes both seasons, turns on, and keeps other humidity fields', async () => {
+    const { model } = create();
+    const config = mockSystemConfig();
+    await model.config.setActivityVentilator('home', true, 'high');
+    const input = model.config.mutations[0](config, mockSystemStatus()) as any;
+    expect(input.humidityHome).toEqual({
+      ...config.humidityHome, venthtg: 'manual', ventclg: 'manual', ventspdhtg: 'high', ventspdclg: 'high',
+    });
+  });
+
+  test('turning off sets both seasons off and leaves the speed', async () => {
+    const { model } = create();
+    const config = mockSystemConfig();
+    config.humidityAway = { ...config.humidityAway, venthtg: 'manual', ventspdhtg: 'med' };
+    await model.config.setActivityVentilator('away', false, null);
+    const input = model.config.mutations[0](config, mockSystemStatus()) as any;
+    expect(input.humidityAway.venthtg).toBe('off');
+    expect(input.humidityAway.ventclg).toBe('off');
+    expect(input.humidityAway.ventspdhtg).toBe('med');
+    expect(input.humidityHome).toBeUndefined();
+  });
+
+  test('only the newest pending ventilator change is kept', async () => {
+    const { model } = create();
+    await model.config.setActivityVentilator('home', true, 'high');
+    await model.config.setActivityVentilator('home', true, 'med');
+    await model.config.setActivityVentilator('home', true, 'low100');
+    expect(model.config.mutations).toHaveLength(1);
+    const input = model.config.mutations[0](mockSystemConfig(), mockSystemStatus()) as any;
+    expect(input.humidityHome.ventspdhtg).toBe('low100');
   });
 });
