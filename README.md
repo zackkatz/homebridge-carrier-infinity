@@ -20,7 +20,7 @@
 > - **Automatic ventilation from Airthings CO2** (`ventilatorAuto`): an Auto switch that sets the ventilator speed from the highest Airthings CO2 reading.
 > - axios 1.22.
 >
-> Install from a release tarball: `npm install <path>/homebridge-carrier-infinity-1.12.0-zackkatz.2.tgz`.
+> Install from a release tarball: `npm install <path>/homebridge-carrier-infinity-1.12.0-zackkatz.3.tgz`.
 
 # Supported Systems
 
