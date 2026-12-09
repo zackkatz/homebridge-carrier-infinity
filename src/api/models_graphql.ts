@@ -23,6 +23,7 @@ import { PrefixLogger } from '../helper_logging';
 import { InfinityGraphQLClient } from './graphql_client';
 import Axios, { AxiosError } from 'axios';
 import EventEmitter from 'events';
+import { HomeTelemetry } from '../home_telemetry';
 
 import {
   InfinitySystem,
@@ -33,6 +34,7 @@ import {
   InfinityZoneActivity,
   InfinityZoneStatus,
   GetInfinitySystemsResponse,
+  GetInfinityEnergyResponse,
   GetUserResponse,
 } from './interface_graphql_system';
 import {
@@ -46,6 +48,7 @@ import {
 } from './interface_graphql_mutations';
 import {
   GET_INFINITY_SYSTEMS,
+  GET_INFINITY_ENERGY,
   GET_USER,
   UPDATE_INFINITY_CONFIG,
   UPDATE_INFINITY_ZONE_ACTIVITY,
@@ -57,9 +60,14 @@ import {
   SYSTEM_MODE,
   STATUS,
   SUBSCRIPTION,
+  VENTILATOR_AUTO_SPEEDS,
   VENTILATOR_MODE,
   VENTILATOR_SPEEDS,
 } from './constants';
+
+const VENTILATOR_SEASONS = [['venthtg', 'ventspdhtg'], ['ventclg', 'ventspdclg']] as const;
+type VentilatorSpeedField = typeof VENTILATOR_SEASONS[number][1];
+const VENTILATOR_PROFILES = ['humidityHome', 'humidityAway', 'humidityVacation'] as const;
 
 /**
  * Base model for GraphQL API interactions
@@ -197,6 +205,7 @@ class UnifiedSystemModelGraphQL extends BaseModelGraphQL {
     public readonly serialNumber: string,
     protected readonly log: Logger,
     protected readonly events: EventEmitter,
+    private readonly telemetry?: HomeTelemetry,
   ) {
     super(graphql_client);
   }
@@ -216,6 +225,14 @@ class UnifiedSystemModelGraphQL extends BaseModelGraphQL {
       throw new Error(`System ${this.serialNumber} not found in GraphQL response`);
     }
 
+    if (this.telemetry) {
+      const { utcTime, cfgem, vent, ventlvl, isDisconnected, mode, oat, humid, humlvl, idu, odu, zones } = system.status;
+      const { heatsource, fueltype, humidityHome, humidityAway, humidityVacation } = system.config;
+      this.telemetry.record('bryant', 'status', this.serialNumber, {
+        utcTime, cfgem, vent, ventlvl, isDisconnected, mode, oat, humid, humlvl, idu, odu, zones, heatsource, fueltype,
+        profiles: { home: humidityHome, away: humidityAway, vacation: humidityVacation },
+      });
+    }
     this.data_object = system;
     this.configOverlay?.(system);
     const new_hash = this.hashDataObject(system);
@@ -635,17 +652,21 @@ export class SystemConfigModelReadOnlyGraphQL {
     return activity !== ACTIVITY.AWAY && activity !== ACTIVITY.VACATION;
   }
 
-  // Bryant stores 'high' as the speed of a ventilator that is turned off, so
-  // the last speed seen while it was on is kept per profile to restore it.
-  protected readonly lastVentilatorSpeed: Record<string, string> = {};
+  // Bryant can store 'high' while the ventilator is off. Remember the last
+  // enabled speed for each season of a profile so it can be restored.
+  protected readonly lastVentilatorSpeed: Record<string, Partial<Record<VentilatorSpeedField, string>>> = {};
 
   protected static ventilatorProfileKey(activity: string): string {
     return activity === ACTIVITY.AWAY ? 'humidityAway' : activity === ACTIVITY.VACATION ? 'humidityVacation' : 'humidityHome';
   }
 
-  protected rememberVentilatorSpeed(activity: string, humidityConfig: { venthtg?: string; ventspdhtg?: string }): void {
-    if (humidityConfig.venthtg && humidityConfig.venthtg !== STATUS.OFF && humidityConfig.ventspdhtg) {
-      this.lastVentilatorSpeed[SystemConfigModelReadOnlyGraphQL.ventilatorProfileKey(activity)] = humidityConfig.ventspdhtg;
+  protected rememberVentilatorSpeed(activity: string, humidityConfig: HumidityConfigInput): void {
+    const profile = SystemConfigModelReadOnlyGraphQL.ventilatorProfileKey(activity);
+    const remembered = this.lastVentilatorSpeed[profile] ??= {};
+    for (const [mode, speed] of VENTILATOR_SEASONS) {
+      if (humidityConfig[mode] && humidityConfig[mode] !== STATUS.OFF && humidityConfig[speed]) {
+        remembered[speed] = humidityConfig[speed];
+      }
     }
   }
 
@@ -657,14 +678,18 @@ export class SystemConfigModelReadOnlyGraphQL {
   /**
    * Ventilator (air exchanger) setting for an activity's comfort profile:
    * [mode, speed]. Mode is 'off' or the system's on mode (usually 'manual');
-   * speed is one of VENTILATOR_SPEEDS. The cooling setting is used while the
-   * system is in cool mode, the heating setting otherwise.
+   * speed is one of VENTILATOR_SPEEDS. In system Auto, the zone's actual
+   * conditioning determines which season applies.
    */
-  async getActivityVentilator(activity: string): Promise<[string, string]> {
+  async getActivityVentilator(activity: string, zone?: string): Promise<[string, string]> {
     await this.fetch();
     const humidityConfig = this.getHumidityConfig(activity) || {};
     this.rememberVentilatorSpeed(activity, humidityConfig);
-    if (this.unified.getConfig().mode === SYSTEM_MODE.COOL) {
+    const mode = this.unified.getConfig().mode;
+    const coolingInAuto = mode === SYSTEM_MODE.AUTO && this.unified.getStatus().zones.some(status =>
+      status.enabled === STATUS.ON && (zone === undefined || zone === status.id) &&
+      ['active_cool', 'prep_cool'].includes(status.zoneconditioning));
+    if (mode === SYSTEM_MODE.COOL || coolingInAuto) {
       return [humidityConfig.ventclg || STATUS.OFF, humidityConfig.ventspdclg || ''];
     }
     return [humidityConfig.venthtg || STATUS.OFF, humidityConfig.ventspdhtg || ''];
@@ -741,7 +766,7 @@ export interface HumidifierChoice {
 type MutationInput = InfinityConfigInput | InfinityZoneActivityInput | InfinityZoneConfigInput;
 
 // Ventilator mutations are tagged so only the newest pending one is sent.
-type VentilatorMutation = ConfigMutationGraphQL & { ventilator?: boolean };
+type VentilatorMutation = ConfigMutationGraphQL & { ventilator?: boolean; nativeAuto?: boolean };
 
 /**
  * System Config Model (Writable) - GraphQL Version
@@ -851,8 +876,8 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
 
         // Fetch fresh config to ensure we don't overwrite other data
         await this.unified.forceFreshFetch();
-        const localConfig = JSON.parse(JSON.stringify(this.unified.getConfig()));
-        const rawConfig = JSON.parse(JSON.stringify(this.rawConfig ?? localConfig));
+        let localConfig = JSON.parse(JSON.stringify(this.unified.getConfig()));
+        let rawConfig = JSON.parse(JSON.stringify(this.rawConfig ?? localConfig));
         const status = this.unified.getStatus();
 
         const executedInputs: (InfinityConfigInput | InfinityZoneActivityInput | InfinityZoneConfigInput)[] = [];
@@ -864,9 +889,19 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
             // sets some fields itself (turning the humidifier off also sets
             // `humid` to off), so the rest of a copied profile may never match.
             const changed = this.changedFields(input, rawConfig);
-            await this.executeMutation(input);
-            this.applyMutationToLocalConfig(input, localConfig);
-            this.applyMutationToLocalConfig(input, rawConfig);
+            let applied: MutationInput | null = input;
+            if ((mutation as VentilatorMutation).nativeAuto) {
+              applied = await this.executeVentilatorAuto(input as InfinityConfigInput, rawConfig);
+              if (!applied) {
+                localConfig = JSON.parse(JSON.stringify(this.unified.getConfig()));
+                rawConfig = JSON.parse(JSON.stringify(this.rawConfig ?? localConfig));
+                continue;
+              }
+            } else {
+              await this.executeMutation(input);
+            }
+            this.applyMutationToLocalConfig(applied, localConfig);
+            this.applyMutationToLocalConfig(applied, rawConfig);
             this.rememberSent(changed);
             executedInputs.push(changed);
           }
@@ -905,9 +940,42 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
     }
   }
 
+  private async executeVentilatorAuto(input: InfinityConfigInput, config: InfinitySystemConfig): Promise<InfinityConfigInput | null> {
+    // From Off, Bryant can keep the cooling speed at High when one write sets
+    // both Auto maximums to Low. Let the cooling setting land before changing heat.
+    const key = VENTILATOR_PROFILES.find(profile => {
+      const previous = config[profile];
+      const next = input[profile];
+      return previous?.venthtg === VENTILATOR_MODE.OFF && previous?.ventclg === VENTILATOR_MODE.OFF &&
+        next?.venthtg === VENTILATOR_MODE.AUTO && next.ventclg === VENTILATOR_MODE.AUTO &&
+        next.ventspdhtg === 'low' && next.ventspdclg === 'low';
+    });
+    if (!key) {
+      await this.executeMutation(input);
+      return input;
+    }
+
+    await this.executeMutation({ serial: input.serial, [key]: { ...config[key], ventclg: VENTILATOR_MODE.AUTO, ventspdclg: 'low' } });
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      await this.unified.forceFreshFetch();
+      if (this.mutations.some(mutation => (mutation as VentilatorMutation).ventilator)) return null;
+      const current = this.rawConfig?.[key];
+      if (current?.venthtg !== VENTILATOR_MODE.OFF) {
+        throw new Error('Bryant heating ventilation changed while applying Auto Low.');
+      }
+      if (current.ventclg === VENTILATOR_MODE.AUTO && current.ventspdclg === 'low') {
+        const heating = { serial: input.serial, [key]: { ...current, venthtg: VENTILATOR_MODE.AUTO, ventspdhtg: 'low' } };
+        await this.executeMutation(heating);
+        return heating;
+      }
+    }
+    throw new Error('Bryant did not confirm the cooling Auto Low setting.');
+  }
+
   private async executeMutation(input: any): Promise<void> {
     // Determine mutation type based on input properties
-    const isSystemConfig = 'mode' in input ||
+    const isSystemConfig = 'mode' in input || 'heatsource' in input ||
       'humidityHome' in input ||
       'humidityAway' in input ||
       'humidityVacation' in input;
@@ -1209,9 +1277,7 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
     this.log.debug(`Setting ventilator for ${activity}:`, on === null ? '' : `on=${on}`, speed ? `speed=${speed}` : '');
 
     const m: ConfigMutationGraphQL = (config, _status) => {
-      const activityKey = activity === ACTIVITY.AWAY ? 'humidityAway'
-        : activity === ACTIVITY.VACATION ? 'humidityVacation'
-          : 'humidityHome';
+      const activityKey = SystemConfigModelReadOnlyGraphQL.ventilatorProfileKey(activity);
       const humidityInput: HumidityConfigInput = { ...(config?.[activityKey] || {}) };
       if (on === false) {
         this.rememberVentilatorSpeed(activity, humidityInput);
@@ -1223,25 +1289,47 @@ export class SystemConfigModelGraphQL extends SystemConfigModelReadOnlyGraphQL {
         humidityInput.ventclg = VENTILATOR_MODE.MANUAL;
         humidityInput.ventspdhtg = speed;
         humidityInput.ventspdclg = speed;
-        this.lastVentilatorSpeed[activityKey] = speed;
+        this.rememberVentilatorSpeed(activity, humidityInput);
       } else if (on === true) {
-        // Keep AUTO or MANUAL; a ventilator that was off comes back in MANUAL
-        // A ventilator that was off comes back in MANUAL at the speed it had
-        // before (Bryant saves 'high' while off), else Low 100% / Low.
+        // Keep enabled modes. An off season comes back in manual at its previous speed.
         const remembered = this.lastVentilatorSpeed[activityKey];
-        const restore = remembered && speeds.includes(remembered) ? remembered
-          : speeds.includes('low100') ? 'low100' : speeds[0];
-        for (const [mode, spd] of [['venthtg', 'ventspdhtg'], ['ventclg', 'ventspdclg']] as const) {
+        const fallback = speeds.includes('low100') ? 'low100' : speeds[0];
+        for (const [mode, spd] of VENTILATOR_SEASONS) {
           if (!humidityInput[mode] || humidityInput[mode] === VENTILATOR_MODE.OFF) {
+            const previous = remembered?.[spd];
             humidityInput[mode] = VENTILATOR_MODE.MANUAL;
-            humidityInput[spd] = restore;
+            humidityInput[spd] = previous && speeds.includes(previous) ? previous : fallback;
           }
         }
       }
       return { serial: this.unified.serialNumber, [activityKey]: humidityInput } as InfinityConfigInput;
     };
-    (m as VentilatorMutation).ventilator = true;
+    this.queueVentilatorMutation(m);
+  }
 
+  async setActivityVentilatorMode(activity: string, automatic: boolean, speeds: string[]): Promise<void> {
+    this.queueVentilatorMutation(config => {
+      const activityKey = SystemConfigModelReadOnlyGraphQL.ventilatorProfileKey(activity);
+      const input: HumidityConfigInput = { ...config[activityKey] };
+      const remembered = this.lastVentilatorSpeed[activityKey];
+      for (const [mode, speed] of VENTILATOR_SEASONS) {
+        if (automatic) {
+          const current = input[mode] === VENTILATOR_MODE.OFF ? remembered?.[speed] : input[speed];
+          input[mode] = VENTILATOR_MODE.AUTO;
+          input[speed] = current && VENTILATOR_AUTO_SPEEDS.includes(current) ? current : 'low';
+        } else if (input[mode] === VENTILATOR_MODE.AUTO) {
+          const current = input[speed];
+          input[mode] = VENTILATOR_MODE.MANUAL;
+          input[speed] = current && speeds.includes(current) ? current : speeds.includes('low100') ? 'low100' : speeds[0];
+        }
+      }
+      return { serial: this.unified.serialNumber, [activityKey]: input } as InfinityConfigInput;
+    }, automatic);
+  }
+
+  private queueVentilatorMutation(m: VentilatorMutation, nativeAuto = false): void {
+    m.ventilator = true;
+    m.nativeAuto = nativeAuto;
     this.mutations = this.mutations.filter(x => !(x as VentilatorMutation).ventilator);
     this.queue(m);
   }
@@ -1342,6 +1430,7 @@ export class SystemModelGraphQL {
   constructor(
     protected readonly graphql_client: InfinityGraphQLClient,
     public readonly serialNumber: string,
+    telemetry?: HomeTelemetry,
   ) {
     const api_logger = new PrefixLogger(this.log, 'API');
 
@@ -1351,6 +1440,7 @@ export class SystemModelGraphQL {
       serialNumber,
       api_logger,
       this.events,
+      telemetry,
     );
 
     // Create facade models that delegate to unified model
@@ -1367,6 +1457,25 @@ export class SystemModelGraphQL {
     // Note: No activate() call needed with GraphQL API
     setInterval(() => {
       this.status.fetch();
-    }, 30 * 60 * 1000); // every 30 min
+    }, (telemetry ? 5 : 30) * 60 * 1000);
+
+    if (telemetry) {
+      const captureEnergy = async () => {
+        try {
+          const { infinityEnergy } = await graphql_client.query<GetInfinityEnergyResponse>(
+            GET_INFINITY_ENERGY, { serial: serialNumber },
+          );
+          telemetry.record('bryant', 'energy_snapshot', serialNumber, {
+            periods: infinityEnergy?.energyPeriods ?? [],
+          });
+        } catch (error) {
+          telemetry.record('bryant', 'energy_error', serialNumber, {
+            error: error instanceof Error ? error.name : 'Unknown error',
+          });
+        }
+      };
+      setTimeout(captureEnergy, 30_000).unref();
+      setInterval(captureEnergy, 6 * 60 * 60 * 1000).unref();
+    }
   }
 }

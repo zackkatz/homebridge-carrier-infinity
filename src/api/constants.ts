@@ -6,6 +6,15 @@ export const SYSTEM_MODE = {
   FAN_ONLY: 'fanonly',
 };
 
+// GraphQL uses spaces here. The separate REST API uses iduOnly and oduOnly.
+export const GRAPHQL_HEAT_SOURCE = {
+  SYSTEM: 'system',
+  FURNACE_ONLY: 'idu only',
+  HEAT_PUMP_ONLY: 'odu only',
+} as const;
+
+export type GraphQLHeatSource = typeof GRAPHQL_HEAT_SOURCE[keyof typeof GRAPHQL_HEAT_SOURCE];
+
 export const ACTIVITY = {
   HOME: 'home',
   AWAY: 'away',

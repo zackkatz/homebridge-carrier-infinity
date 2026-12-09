@@ -1,6 +1,6 @@
 import { CharacteristicValue } from 'homebridge';
 import { MultiWrapper, ThermostatCharacteristicWrapper } from './characteristics_base';
-import { STATUS } from './api/constants';
+import { STATUS, VENTILATOR_MODE } from './api/constants';
 import { convertCharLevel2SystemVentSpeed, convertSystemVentSpeed2CharLevel, detectVentilatorSpeeds } from './helpers';
 
 /*
@@ -40,7 +40,7 @@ class VentilatorActive extends ThermostatCharacteristicWrapper {
   default_value = this.Characteristic.Active.INACTIVE;
 
   get = async () => {
-    const [mode] = await this.system.config.getActivityVentilator(await this.getActivity());
+    const [mode] = await this.system.config.getActivityVentilator(await this.getActivity(), this.context.zone);
     return mode === STATUS.OFF ? this.Characteristic.Active.INACTIVE : this.Characteristic.Active.ACTIVE;
   };
 
@@ -87,7 +87,7 @@ class VentilatorSpeed extends ThermostatCharacteristicWrapper {
   props = { minValue: 0, maxValue: 100, minStep: 10 };
 
   get = async () => {
-    const [mode, speed] = await this.system.config.getActivityVentilator(await this.getActivity());
+    const [mode, speed] = await this.system.config.getActivityVentilator(await this.getActivity(), this.context.zone);
     const speeds = await ventilatorSpeeds(this.system, this.context.ventilatorSpeeds);
     return mode === STATUS.OFF ? 0 : ventSpeed2Percent(speed, speeds);
   };
@@ -105,6 +105,26 @@ class VentilatorSpeed extends ThermostatCharacteristicWrapper {
   };
 }
 
+class VentilatorTargetMode extends ThermostatCharacteristicWrapper {
+  ctype = this.Characteristic.TargetFanState;
+
+  get = async () => {
+    const [mode] = await this.system.config.getActivityVentilator(await this.getActivity(), this.context.zone);
+    return mode === VENTILATOR_MODE.AUTO ? this.ctype.AUTO : this.ctype.MANUAL;
+  };
+
+  set = async (value: CharacteristicValue) => {
+    this.system.events.emit(VENTILATOR_MANUAL_EVENT);
+    const activity = await this.getActivity();
+    const automatic = value === this.ctype.AUTO;
+    const [mode] = await this.system.config.getActivityVentilator(activity, this.context.zone);
+    if (automatic || mode === VENTILATOR_MODE.AUTO) {
+      const speeds = await ventilatorSpeeds(this.system, this.context.ventilatorSpeeds);
+      await this.system.config.setActivityVentilatorMode(activity, automatic, speeds);
+    }
+  };
+}
+
 export class VentilatorService extends MultiWrapper {
-  WRAPPERS = [VentilatorActive, VentilatorSpeed];
+  WRAPPERS = [VentilatorActive, VentilatorSpeed, VentilatorTargetMode];
 }

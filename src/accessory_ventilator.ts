@@ -1,4 +1,3 @@
-import { CharacteristicValue, Service } from 'homebridge';
 import { CarrierInfinityHomebridgePlatform } from './platform';
 import { AccessoryInformation } from './characteristics_base';
 import { BaseAccessory } from './accessory_base';
@@ -9,11 +8,16 @@ import { VentilatorAuto } from './accessory_ventilator_auto';
 // changes: the Home app keeps the range it first saw for a control, and a new
 // subtype makes it a new control (see replaceService).
 export const VENTILATOR_SUBTYPE = 'ventilator-v2';
+const SMART_SUBTYPE = 'ventilator-smart';
 
 export class VentilatorAccessory extends BaseAccessory {
 
+  static accessoryId(serialNumber: string): string {
+    return `VENTILATOR:${serialNumber}`;
+  }
+
   protected ID(context: Record<string, string>): string {
-    return `VENTILATOR:${context.serialNumber}`;
+    return VentilatorAccessory.accessoryId(context.serialNumber);
   }
 
   constructor(
@@ -27,7 +31,7 @@ export class VentilatorAccessory extends BaseAccessory {
     this.nameService(service, context.name);
     this.removeSpeedSwitches();
     new VentilatorService(this.platform, this.accessory.context).wrap(service);
-    this.setupAuto(service, auto);
+    this.setupSmart(auto);
 
     ventilatorSpeeds(this.system, context.ventilatorSpeeds).then(speeds => {
       this.log.info(`Ventilator speeds: ${speeds.join(', ')}`);
@@ -42,25 +46,36 @@ export class VentilatorAccessory extends BaseAccessory {
     );
   }
 
-  // The fan's own Auto mode runs the Airthings CO2 automation. Without one
-  // configured, a cached Auto toggle is removed.
-  private setupAuto(service: Service, auto?: VentilatorAuto): void {
-    const C = this.platform.Characteristic;
+  private setupSmart(auto?: VentilatorAuto): void {
+    const { Switch } = this.platform.Service;
+    const cached = this.accessory.getServiceById(Switch, SMART_SUBTYPE);
     if (!auto) {
-      if (service.testCharacteristic(C.TargetFanState)) {
-        service.removeCharacteristic(service.getCharacteristic(C.TargetFanState));
+      if (cached) {
+        this.accessory.removeService(cached);
+        this.platform.api.updatePlatformAccessories([this.accessory]);
       }
       return;
     }
-    const state = (on: boolean) => on ? C.TargetFanState.AUTO : C.TargetFanState.MANUAL;
-    const target = service.getCharacteristic(C.TargetFanState);
-    target
-      .onGet(() => state(auto.isOn()))
-      .onSet((value: CharacteristicValue) => {
-        const on = value === C.TargetFanState.AUTO;
-        auto.setOn(on, `turned ${on ? 'on' : 'off'} in HomeKit`);
-      });
-    auto.onChange(on => target.updateValue(state(on)));
+    const name = 'Smart Fresh Air';
+    const service = cached || this.useService(Switch, name, SMART_SUBTYPE);
+    const configuredName = this.platform.Characteristic.ConfiguredName;
+    const previousName = cached && service.testCharacteristic(configuredName)
+      ? service.getCharacteristic(configuredName).value : null;
+    const rename = previousName === `${this.context.name} Smart` || previousName === 'CO₂ Ventilation';
+    service.displayName = name;
+    this.nameService(service, name);
+    if (rename) {
+      service.getCharacteristic(configuredName).updateValue(name);
+    }
+    const control = service.getCharacteristic(this.platform.Characteristic.On);
+    control
+      .onGet(() => auto.isOn())
+      .onSet(value => auto.setOn(Boolean(value), `turned ${value ? 'on' : 'off'} in HomeKit`));
+    control.updateValue(auto.isOn());
+    auto.onChange(on => control.updateValue(on));
+    if (!cached || rename) {
+      this.platform.api.updatePlatformAccessories([this.accessory]);
+    }
   }
 
   // Speed switches from an earlier version (now the slider)

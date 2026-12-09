@@ -76,8 +76,8 @@ export interface InfinitySystemStatus {
   odu: InfinityOduStatus;
   filtrlvl: string;  // Filter level (percentage)
   idu: InfinityIduStatus;
-  vent: string;  // Ventilation status
-  ventlvl: string;  // Ventilation level
+  vent: string | null;  // Reported ventilator operation
+  ventlvl: string;  // Ventilator filter-life counter
   humid: string;  // Humidity status
   humlvl: string;  // Humidity level
   uvlvl: string;  // UV level

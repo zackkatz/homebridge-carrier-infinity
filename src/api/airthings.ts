@@ -27,6 +27,8 @@ interface SensorResult {
   recorded?: string;
 }
 
+type ObserveSamples = (name: string, result: SensorResult) => void;
+
 export class AirthingsClient {
   private token = '';
   private tokenExpires = 0;
@@ -40,6 +42,7 @@ export class AirthingsClient {
     private readonly clientSecret: string,
     private readonly maxAgeMinutes = 30,
     http?: AxiosInstance,
+    private readonly observeSamples?: ObserveSamples,
   ) {
     this.http = http || Axios.create({ timeout: 20000 });
   }
@@ -105,15 +108,25 @@ export class AirthingsClient {
     const account = await this.account();
     const names = await this.deviceNames(account);
     const data = await this.get<{ results?: SensorResult[] }>(`/accounts/${account}/sensors?unit=metric`);
+    const now = Date.now();
+    const maxAgeMs = this.maxAgeMinutes * 60 * 1000;
     const readings: Co2Reading[] = [];
     for (const result of data.results || []) {
+      const serial = String(result.serialNumber);
+      const name = names[serial] || serial;
+      this.observeSamples?.(name, result);
       const co2 = (result.sensors || []).find(s => s.sensorType === 'co2');
-      const ageMs = Date.now() - (result.recorded ? Date.parse(result.recorded) : 0);
-      if (!co2 || typeof co2.value !== 'number' || !(ageMs <= this.maxAgeMinutes * 60 * 1000)) {
+      const recorded = result.recorded;
+      if (!co2 || typeof co2.value !== 'number' || typeof recorded !== 'string') {
         continue;
       }
-      const serial = String(result.serialNumber);
-      readings.push({ name: names[serial] || serial, co2: co2.value, ageMinutes: Math.round(ageMs / 60000) });
+      // Airthings sends UTC timestamps without a timezone suffix.
+      const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(recorded) ? `${recorded}Z` : recorded;
+      const ageMs = now - Date.parse(timestamp);
+      if (!(ageMs >= 0 && ageMs <= maxAgeMs)) {
+        continue;
+      }
+      readings.push({ name, co2: co2.value, ageMinutes: Math.round(ageMs / 60000) });
     }
     return readings;
   }

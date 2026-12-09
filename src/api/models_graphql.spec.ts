@@ -1360,6 +1360,17 @@ describe('ventilator config', () => {
     expect(await cool.model.config.getActivityVentilator('home')).toEqual(['off', 'low100']);
   });
 
+  test.each([['active_cool', 'off', 'low100'], ['prep_cool', 'off', 'low100'],
+    ['pending_cool', 'manual', 'med'], ['active_heat', 'manual', 'med']])(
+    'getActivityVentilator follows %s in system Auto', async (conditioning, mode, speed) => {
+      const { model, response } = create({ mode: 'auto' });
+      const system = response.infinitySystems[0];
+      Object.assign(system.config.humidityHome, { venthtg: 'manual', ventspdhtg: 'med', ventclg: 'off', ventspdclg: 'low100' });
+      system.status.zones[0].zoneconditioning = conditioning;
+      expect(await model.config.getActivityVentilator('home', '1')).toEqual([mode, speed]);
+    },
+  );
+
   test('setting a speed writes both seasons, turns on, and keeps other humidity fields', async () => {
     const { model } = create();
     const config = mockSystemConfig();
@@ -1404,6 +1415,29 @@ describe('ventilator config', () => {
     expect(input.humidityHome.ventspdhtg).toBe('low25');
   });
 
+  test('Bryant Auto sets valid season-specific maximum speeds for the active profile', async () => {
+    const { model } = create();
+    const config = mockSystemConfig();
+    config.humidityAway = { ...config.humidityAway, venthtg: 'manual', ventspdhtg: 'low75', ventclg: 'auto', ventspdclg: 'med' };
+    await model.config.setActivityVentilatorMode('away', true, ['low25', 'low100', 'med', 'high']);
+    const input = model.config.mutations[0](config, mockSystemStatus()) as any;
+    expect(input.humidityAway).toEqual({
+      ...config.humidityAway, venthtg: 'auto', ventclg: 'auto', ventspdhtg: 'low', ventspdclg: 'med',
+    });
+    expect(input.humidityHome).toBeUndefined();
+  });
+
+  test('choosing Manual converts Bryant Auto Low to a valid manual speed and leaves off profiles off', async () => {
+    const { model } = create();
+    const config = mockSystemConfig();
+    config.humidityHome = {
+      ...config.humidityHome, venthtg: 'auto', ventspdhtg: 'low', ventclg: 'off', ventspdclg: 'high',
+    };
+    await model.config.setActivityVentilatorMode('home', false, ['low25', 'low100', 'med', 'high']);
+    const input = model.config.mutations[0](config, mockSystemStatus()) as any;
+    expect(input.humidityHome).toEqual({ ...config.humidityHome, venthtg: 'manual', ventspdhtg: 'low100' });
+  });
+
   test('turning on a three-speed system falls back to low, not low100', async () => {
     const { model } = create();
     const config = mockSystemConfig();
@@ -1425,7 +1459,7 @@ describe('ventilator config', () => {
   test('turning back on restores the speed from before it was turned off (Bryant saves high while off)', async () => {
     const { model } = create();
     const on = mockSystemConfig();
-    on.humidityHome = { ...on.humidityHome, venthtg: 'manual', ventspdhtg: 'low75', ventclg: 'manual', ventspdclg: 'low75' };
+    on.humidityHome = { ...on.humidityHome, venthtg: 'manual', ventspdhtg: 'low75', ventclg: 'manual', ventspdclg: 'med' };
     await model.config.setActivityVentilator('home', false, null);
     model.config.mutations[0](on, mockSystemStatus());
     model.config.mutations = [];
@@ -1433,7 +1467,7 @@ describe('ventilator config', () => {
     off.humidityHome = { ...off.humidityHome, venthtg: 'off', ventspdhtg: 'high', ventclg: 'off', ventspdclg: 'high' };
     await model.config.setActivityVentilator('home', true, null);
     const input = model.config.mutations[0](off, mockSystemStatus()) as any;
-    expect([input.humidityHome.venthtg, input.humidityHome.ventspdhtg, input.humidityHome.ventspdclg]).toEqual(['manual', 'low75', 'low75']);
+    expect([input.humidityHome.venthtg, input.humidityHome.ventspdhtg, input.humidityHome.ventspdclg]).toEqual(['manual', 'low75', 'med']);
   });
 
   test('turning on with no remembered speed uses Low 100%', async () => {

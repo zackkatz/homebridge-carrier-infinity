@@ -14,6 +14,9 @@ import { InfinityGraphQLClient } from './api/graphql_client';
 import { getZoneDisplayName } from './helpers';
 import { VentilatorAccessory } from './accessory_ventilator';
 import { VentilatorAuto } from './accessory_ventilator_auto';
+import { ventilatorSpeeds } from './characteristics_ventilator';
+import path from 'path';
+import { HomeTelemetry } from './home_telemetry';
 
 export class CarrierInfinityHomebridgePlatform implements DynamicPlatformPlugin {
   public readonly Service: typeof Service = this.api.hap.Service;
@@ -27,12 +30,16 @@ export class CarrierInfinityHomebridgePlatform implements DynamicPlatformPlugin 
   // carrier/bryant api
   public infinity_client: InfinityGraphQLClient;
   public systems: Record<string, SystemModelGraphQL> = {};
+  public readonly telemetry?: HomeTelemetry;
 
   constructor(
     public readonly log: Logger,
     public readonly config: PlatformConfig,
     public readonly api: API,
   ) {
+    if (config.recordHomeTelemetry === true) {
+      this.telemetry = new HomeTelemetry(path.join(api.user.storagePath(), 'home-telemetry.ndjson'), log);
+    }
     if (!config.username || !config.password) {
       this.log.error('Username and password do not appear to be set in config. This is not going to work.');
     }
@@ -75,7 +82,7 @@ export class CarrierInfinityHomebridgePlatform implements DynamicPlatformPlugin 
     const systemCount = systems.length;
     for (const serialNumber of systems) {
       // Create system api object, and save for later reference
-      const system = new SystemModelGraphQL(this.infinity_client, serialNumber);
+      const system = new SystemModelGraphQL(this.infinity_client, serialNumber, this.telemetry);
       this.systems[serialNumber] = system;
 
       // Add system based accessories
@@ -100,11 +107,18 @@ export class CarrierInfinityHomebridgePlatform implements DynamicPlatformPlugin 
         const baseName = this.config['ventilatorName'] || 'Ventilator';
         const ventName = systemCount > 1 ? `${systemName} ${baseName}` : baseName;
         // The ventilator follows the comfort profile of the first zone's activity
-        const context_vent = {...context_system, zone: zones[0], ventilatorSpeeds: this.config['ventilatorSpeeds'] || 'auto'};
-        // Airthings CO2 automation, shown as the fan's Auto mode
+        const ventId = this.api.hap.uuid.generate(VentilatorAccessory.accessoryId(system.serialNumber));
+        const previousSpeeds = this.restored_accessories[ventId]?.context.ventilatorSpeeds;
+        let speedSet = this.config['ventilatorSpeeds'] || 'auto';
+        // Bryant Auto saves three possible maximums even on a six-speed unit.
+        if (speedSet === 'auto' && (previousSpeeds === 'six' || (await ventilatorSpeeds(system)).length === 6)) {
+          speedSet = 'six';
+        }
+        const context_vent = {...context_system, zone: zones[0], ventilatorSpeeds: speedSet};
+        // Airthings CO2 automation has its own Smart switch.
         const autoConfig = this.config['ventilatorAuto'];
         const auto = autoConfig && autoConfig.airthingsClientId && autoConfig.airthingsClientSecret
-          ? new VentilatorAuto(this, {...context_vent, name: `${ventName} Auto`}, autoConfig)
+          ? new VentilatorAuto(this, {...context_vent, name: `${ventName} Smart`}, autoConfig)
           : undefined;
         new VentilatorAccessory(this, {...context_vent, name: ventName}, auto);
       }

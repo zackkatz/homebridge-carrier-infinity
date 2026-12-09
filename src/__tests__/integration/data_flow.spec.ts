@@ -261,6 +261,28 @@ describe('Integration: write flow', () => {
     expect(input.humidityAway.rclgovercool).toBe(config.humidityAway.rclgovercool);
     expect(input.humidityHome).toBeUndefined();
   });
+
+  test('Auto Low from Off confirms the cooling cap before changing heat', async () => {
+    const response = mockGetInfinitySystemsResponse();
+    const config = response.infinitySystems[0].config;
+    Object.assign(config.humidityHome, { venthtg: 'off', ventspdhtg: 'high', ventclg: 'off', ventspdclg: 'high' });
+    client.query.mockImplementation(async () => JSON.parse(JSON.stringify(response)));
+
+    await system.config.setActivityVentilatorMode(ACTIVITY.HOME, true, ['low100', 'med', 'high']);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(client.mutate).toHaveBeenCalledTimes(1);
+    const cooling = client.mutate.mock.calls[0][1].input.humidityHome;
+    expect(cooling).toMatchObject({ venthtg: 'off', ventspdhtg: 'high', ventclg: 'auto', ventspdclg: 'low' });
+
+    config.humidityHome = { ...cooling, rhtg: 9 };
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(client.mutate).toHaveBeenCalledTimes(2);
+    const heating = client.mutate.mock.calls[1][1].input.humidityHome;
+    expect(heating).toMatchObject({ venthtg: 'auto', ventspdhtg: 'low', ventclg: 'auto', ventspdclg: 'low', rhtg: 9 });
+    config.humidityHome = heating;
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(await system.config.getActivityVentilator(ACTIVITY.HOME)).toEqual(['auto', 'low']);
+  });
 });
 
 // ===========================================================================

@@ -17,7 +17,7 @@
 > - Temperature limits converted from °F for Celsius systems (upstream PR #640, fixes #639 and #633).
 > - Humidity fixed to the owner's manual: Away/Vacation cooling humidity codes (55/60/65%/None), Home always dehumidifies, and HomeKit no longer writes `humid` or over-cool.
 > - **Ventilator (air exchanger) control** (`showVentilatorControl`): a fan with off and the six manual fresh-air speeds, shown only when the system has a ventilator.
-> - **Automatic ventilation from Airthings CO2** (`ventilatorAuto`): the fan's Auto mode sets the ventilator speed from the highest Airthings CO2 reading.
+> - **Automatic ventilation from Airthings CO2** (`ventilatorAuto`): the Smart Fresh Air switch sets the ventilator speed from the highest Airthings CO2 reading.
 > - axios 1.22.
 >
 > Install from a release tarball: `npm install <path>/homebridge-carrier-infinity-1.12.0-zackkatz.18.tgz`.
@@ -64,9 +64,11 @@ Older systems have only three speeds (Low, Medium, High). The plugin detects whi
 
 Changes apply to the comfort profile of the current activity (Home for home/wake/sleep/manual, Away, or Vacation), for both heating and cooling, and take 1–2 minutes to reach the system. A profile in AUTO fresh-air mode shows its maximum speed (Low = 40%, Medium = 70%, High = 100%); choosing a speed switches it to MANUAL. `ventilatorName` renames the fan (default "Ventilator").
 
+When the thermostat is in Auto and actively cooling, the fan displays the cooling profile. The fan remembers previous heating and cooling speeds separately. When enabling Auto Low from Off in both seasons, the plugin confirms the cooling maximum first, then applies the heating maximum.
+
 ### Automatic ventilation from Airthings CO2
 
-Add `ventilatorAuto` with an Airthings API client (client credentials, scope `read:device:current_values`, created at [dashboard.airthings.com](https://dashboard.airthings.com/integrations/api-integration)) to turn on the fan's Auto mode (the Auto toggle on the fan in the Home app):
+The fan's **Auto** mode uses Bryant's or Carrier's own fresh-air control. Add `ventilatorAuto` with an Airthings API client (client credentials, scope `read:device:current_values`, created at [dashboard.airthings.com](https://dashboard.airthings.com/integrations/api-integration)) to add a **Smart Fresh Air** switch alongside the fan:
 
 ```json
 "ventilatorAuto": {
@@ -84,7 +86,9 @@ Add `ventilatorAuto` with an Airthings API client (client credentials, scope `re
 }
 ```
 
-These are also the defaults when `steps` is left out. Every 5 minutes (`intervalMinutes`) it reads CO2 from every Airthings sensor and sets the speed from the highest reading. It speeds up at once and slows down only after `confirmations` (2) readings in a row at least `deadband` (50) ppm below the current step. Readings older than `maxAgeMinutes` (30) are ignored. Any manual ventilator change, in HomeKit or the Carrier/Bryant app, turns Auto off; choosing Auto on the fan turns it back on. High fresh-air rates dry the house in cold weather; pair Auto with a humidifier or keep the winter steps lower.
+These are also the defaults when `steps` is left out. Every 5 minutes (`intervalMinutes`) the automation reads CO2 from every Airthings sensor and sets the speed from the highest reading. It speeds up at once and slows down only after `confirmations` (2) readings in a row at least `deadband` (50) ppm below the current step. Readings older than `maxAgeMinutes` (30) are ignored. Choosing a speed or selecting Auto on the fan turns Smart Fresh Air off. Turning the switch off directly leaves the last ventilation setting in effect.
+
+Set `recordHomeTelemetry` to `true` to record local equipment and ventilation observations in `home-telemetry.ndjson` in the Homebridge storage directory. The configured heat source and equipment running state are separate fields.
 
 ## Comfort activity switches (Touch-n-Go)
 

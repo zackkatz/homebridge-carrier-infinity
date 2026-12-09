@@ -136,7 +136,7 @@ describe('VentilatorService', () => {
   test('uses the current activity profile', async () => {
     system.config.getZoneActivity.mockResolvedValue('away');
     await readValue(service, MockCharacteristic.Active);
-    expect(system.config.getActivityVentilator).toHaveBeenCalledWith('away');
+    expect(system.config.getActivityVentilator).toHaveBeenCalledWith('away', context.zone);
   });
 
   test('setting a speed turns it on at that speed and announces a manual change', async () => {
@@ -181,33 +181,56 @@ describe('VentilatorAccessory', () => {
 
   const fanOf = (vent: VentilatorAccessory) => (vent.accessory as any).getService(MockService.Fanv2);
 
-  test('Auto mode shows and sets the Airthings automation', async () => {
+  test('Smart controls Airthings and choosing fan Auto hands control to Bryant', async () => {
     const auto = new VentilatorAuto(platform, { ...context, name: 'Air Exchanger Auto' },
       { airthingsClientId: 'x', airthingsClientSecret: 'y' }, { readings: jest.fn().mockResolvedValue([]) } as any);
     const vent = new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' }, auto);
-    const target = fanOf(vent).getCharacteristic(MockCharacteristic.TargetFanState);
-    expect(target.onGet.mock.calls[0][0]()).toBe(MockCharacteristic.TargetFanState.AUTO);
+    const fan = fanOf(vent);
+    const smart = vent.accessory.getServiceById(MockService.Switch, 'ventilator-smart');
+    expect(smart?.displayName).toBe('Smart Fresh Air');
+    await setter(smart, MockCharacteristic.On)(false);
+    await setter(smart, MockCharacteristic.On)(true);
+    expect(auto.isOn()).toBe(true);
+    expect(await readValue(fan, MockCharacteristic.TargetFanState)).toBe(MockCharacteristic.TargetFanState.MANUAL);
 
-    target.onSet.mock.calls[0][0](MockCharacteristic.TargetFanState.MANUAL);
+    await setter(fan, MockCharacteristic.TargetFanState)(MockCharacteristic.TargetFanState.AUTO);
     expect(auto.isOn()).toBe(false);
-
-    auto.setOn(true, 'test');
-    expect(target.updateValue).toHaveBeenLastCalledWith(MockCharacteristic.TargetFanState.AUTO);
-
-    system.events.emit(VENTILATOR_MANUAL_EVENT); // a speed chosen by hand
-    expect(target.updateValue).toHaveBeenLastCalledWith(MockCharacteristic.TargetFanState.MANUAL);
+    expect(smart?.getCharacteristic(MockCharacteristic.On).updateValue).toHaveBeenLastCalledWith(false);
+    expect(system.config.setActivityVentilatorMode).toHaveBeenCalledWith('home', true, SIX);
+    system.config.getActivityVentilator.mockResolvedValue(['auto', 'low']);
+    expect(await readValue(fan, MockCharacteristic.TargetFanState)).toBe(MockCharacteristic.TargetFanState.AUTO);
+    await setter(fan, MockCharacteristic.TargetFanState)(MockCharacteristic.TargetFanState.MANUAL);
+    expect(system.config.setActivityVentilatorMode).toHaveBeenLastCalledWith('home', false, SIX);
   });
 
-  test('without Auto configured, a cached Auto mode is removed', () => {
+  test.each([['Air Exchanger Smart', 'Smart Fresh Air'], ['CO₂ Ventilation', 'Smart Fresh Air'], ['Vent Boost', 'Vent Boost']])(
+    'keeps the switch identity when updating the display name %s', (oldName, newName) => {
+      const uuid = platform.api.hap.uuid.generate('VENTILATOR:ABC123DEF456');
+      const cached = platform.api.platformAccessory('Air Exchanger', uuid);
+      const smart = cached.addService(MockService.Switch, 'Air Exchanger Smart', 'ventilator-smart');
+      smart.getCharacteristic(MockCharacteristic.ConfiguredName).value = oldName;
+      platform.restored_accessories[uuid] = cached;
+      const automation = new VentilatorAuto(platform, context, { airthingsClientId: 'x', airthingsClientSecret: 'y' },
+        { readings: jest.fn().mockResolvedValue([]) } as any);
+
+      const vent = new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' }, automation);
+
+      expect(vent.accessory.getServiceById(MockService.Switch, 'ventilator-smart')).toBe(smart);
+      expect(smart.getCharacteristic(MockCharacteristic.ConfiguredName).value).toBe(newName);
+    },
+  );
+
+  test('without Airthings configured, a cached Smart switch is removed and Bryant Auto stays available', () => {
     const uuid = platform.api.hap.uuid.generate('VENTILATOR:ABC123DEF456');
     const cached = platform.api.platformAccessory('Air Exchanger', uuid);
     const fan = cached.addService(MockService.Fanv2, 'Air Exchanger', VENTILATOR_SUBTYPE);
-    fan.getCharacteristic(MockCharacteristic.TargetFanState);
+    const smart = cached.addService(MockService.Switch, 'Air Exchanger Smart', 'ventilator-smart');
     platform.restored_accessories[uuid] = cached;
 
     new VentilatorAccessory(platform, { ...context, name: 'Air Exchanger' });
 
-    expect(fan.testCharacteristic(MockCharacteristic.TargetFanState)).toBe(false);
+    expect(cached.removeService).toHaveBeenCalledWith(smart);
+    expect(fan.testCharacteristic(MockCharacteristic.TargetFanState)).toBe(true);
   });
 
   test('removes the speed switches from the previous version', () => {
@@ -356,6 +379,21 @@ describe('AirthingsClient', () => {
     expect(http.post.mock.calls[0][1]).toContain('grant_type=client_credentials');
   });
 
+  test('treats timestamps without a timezone as UTC and drops stale or future readings', async () => {
+    const http = fakeHttp([
+      { serialNumber: '1', sensors: [{ sensorType: 'co2', value: 615 }], recorded: ago(4).slice(0, -1) },
+      { serialNumber: '2', sensors: [{ sensorType: 'co2', value: 900 }], recorded: ago(31).slice(0, -1) },
+      { serialNumber: '3', sensors: [{ sensorType: 'co2', value: 950 }], recorded: ago(-5) },
+      { serialNumber: '4', sensors: [{ sensorType: 'co2', value: 700 }], recorded: 'invalid' },
+      { serialNumber: '5', sensors: [{ sensorType: 'co2', value: 520 }], recorded: ago(-58).replace(/Z$/, '+01:00') },
+    ]);
+    const readings = await new AirthingsClient('id', 'secret', 30, http as any).readings();
+    expect(readings).toEqual([
+      { name: '1', co2: 615, ageMinutes: 4 },
+      { name: '5', co2: 520, ageMinutes: 2 },
+    ]);
+  });
+
   test('each later check is a single request', async () => {
     const http = fakeHttp([{ serialNumber: '1', sensors: [{ sensorType: 'co2', value: 615 }], recorded: ago(1) }]);
     const client = new AirthingsClient('id', 'secret', 30, http as any);
@@ -420,6 +458,24 @@ describe('VentilatorAuto', () => {
   test('does nothing without fresh readings', async () => {
     readings.mockResolvedValue([]);
     await make().tick();
+    expect(system.config.setActivityVentilator).not.toHaveBeenCalled();
+  });
+
+  test('switches from Bryant Auto to the CO2 speed even when the levels match', async () => {
+    readings.mockResolvedValue([{ name: 'Office', co2: 750, ageMinutes: 1 }]);
+    system.config.getActivityVentilator.mockResolvedValue(['auto', 'low']);
+    await make().tick();
+    expect(system.config.setActivityVentilator).toHaveBeenCalledWith('home', true, 'low100', SIX);
+  });
+
+  test('ignores a CO2 response that arrives after the fan mode changes', async () => {
+    const auto = make();
+    readings.mockImplementation(async () => {
+      system.events.emit(VENTILATOR_MANUAL_EVENT);
+      return [{ name: 'Office', co2: 950, ageMinutes: 1 }];
+    });
+    await auto.tick();
+    expect(readings).toHaveBeenCalled();
     expect(system.config.setActivityVentilator).not.toHaveBeenCalled();
   });
 

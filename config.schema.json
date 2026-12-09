@@ -110,6 +110,12 @@
         ],
         "condition": { "functionBody": "return model.showVentilatorControl === true;" }
       },
+      "recordHomeTelemetry": {
+        "title": "Record home telemetry",
+        "type": "boolean",
+        "default": false,
+        "description": "Records local Bryant, Smart Fresh Air, and configured Airthings observations for a separate telemetry collector."
+      },
       "ventilatorAuto": {
         "title": "Automatic ventilation from Airthings CO2",
         "type": "object",
@@ -278,11 +284,12 @@
         "humidifierOnly",
         {
           "type": "help",
-          "helpvalue": "<h5>Ventilator Control</h5><em class='primary-text'>Show the ventilator (air exchanger, ERV/HRV) as a fan. It changes the comfort profile of the current activity, for heating and cooling. Optional: let Airthings CO2 sensors set the speed (the fan's Auto mode; any manual change turns it off). Create an Airthings API client at <a href='https://dashboard.airthings.com/integrations/api-integration'>dashboard.airthings.com</a>.</em>"
+          "helpvalue": "<h5>Ventilator Control</h5><em class='primary-text'>Show the ventilator (air exchanger, ERV/HRV) as a fan. Auto uses the thermostat's fresh-air control. The optional Smart Fresh Air switch uses Airthings CO2 readings to set the speed. Create an Airthings API client at <a href='https://dashboard.airthings.com/integrations/api-integration'>dashboard.airthings.com</a>.</em>"
         },
         "showVentilatorControl",
         "ventilatorName",
         "ventilatorSpeeds",
+        "recordHomeTelemetry",
         {
           "key": "ventilatorAuto",
           "type": "fieldset",

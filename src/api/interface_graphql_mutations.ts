@@ -4,6 +4,8 @@
  * These interfaces define the structure of input variables for GraphQL mutations.
  */
 
+import type { GraphQLHeatSource } from './constants';
+
 /**
  * assistedLogin mutation input
  */
@@ -72,7 +74,7 @@ export interface InfinityConfigInput {
   cfghumid?: string;
   cfguv?: string;
   cfgfan?: string;
-  heatsource?: string;  // "idu only", "odu only", "system"
+  heatsource?: GraphQLHeatSource;
   vacat?: string;  // "on" or "off"
   vacstart?: string;
   vacend?: string;

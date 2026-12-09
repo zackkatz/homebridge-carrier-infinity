@@ -3,6 +3,7 @@
     "experimentalDecorators": true,
     "target": "ES2018", // ~node10
     "module": "commonjs",
+    "types": ["node", "jest"],
     "lib": [
       "es2015",
       "es2016",
